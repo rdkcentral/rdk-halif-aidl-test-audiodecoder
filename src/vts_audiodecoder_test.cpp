@@ -309,7 +309,7 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
  * Counts frames whose PTS or decode time is out of range; validatePostLoopMetrics() checks the counts at
  * the end of the stream. decodeTime (yaml decode_time_threshold, us) is the delta for both:
  *  - PTS: the decoder tracks and interpolates timestamps (e.g. resampling shifts them slightly), so the
- *    output PTS must be within the delta of an input PTS, not equal. A frame after the last input frame
+ *    closest input PTS must be within the delta, not equal. Up to one frame after the last input frame
  *    is the end of stream tail and is allowed.
  *  - Decode time: up to the output frame duration plus the delta.
  */
@@ -322,13 +322,23 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     }
 
     const int64_t deltaNs = mTestConfiguration.decodeTime * 1000;
-    auto inputIt = find_if(mInputFrame.begin(), mInputFrame.end(),
-        [&frame, deltaNs](const InputAudioFrame_t& f) {
-            return llabs(f.framePTS - frame.framePTS) <= deltaNs;
-        });
-    if (inputIt == mInputFrame.end())
+    const int64_t lastInputPTS = mInputFrame.back().framePTS;
+    /* input frame spacing; also used as the frame duration when no PCM buffer is returned (tunnelled) */
+    const int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
+
+    /* input frame with the closest PTS */
+    auto inputIt = mInputFrame.begin();
+    for (auto it = mInputFrame.begin(); it != mInputFrame.end(); ++it)
     {
-        if (frame.framePTS > mInputFrame.back().framePTS)
+        if (llabs(it->framePTS - frame.framePTS) < llabs(inputIt->framePTS - frame.framePTS))
+        {
+            inputIt = it;
+        }
+    }
+    if (llabs(inputIt->framePTS - frame.framePTS) > deltaNs)
+    {
+        /* end of stream tail: allowed up to one frame after the last input frame */
+        if (frame.framePTS > lastInputPTS && frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs)
         {
             UT_LOG_INFO("[Audio DecoderID: %d] Out Frame [PTS: %lld] after the last Input Frame (end of stream tail)",
                         mDecoderId.value, frame.framePTS);
@@ -341,12 +351,12 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     }
 
     int64_t decodeTimeUs  = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - inputIt->sendTime).count();
-    int64_t frameDurationUs = vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
-                                                        state.decodedChannels, state.decodedFormat) / 1000;
+    int64_t frameDurationUs = (frameBytes > 0) ? vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
+                                                                          state.decodedChannels, state.decodedFormat) / 1000
+                                               : inputFrameNs / 1000;
     UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld]: %lld (frame duration %lld)",
                 mDecoderId.value, frame.framePTS, inputIt->framePTS, decodeTimeUs, frameDurationUs);
 
-    /* frame duration is known only for PCM output (non-tunnelled) */
     if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + mTestConfiguration.decodeTime)
     {
         state.slowDecodeFrames++;

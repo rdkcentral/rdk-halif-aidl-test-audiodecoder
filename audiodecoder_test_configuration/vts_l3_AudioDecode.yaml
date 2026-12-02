@@ -38,7 +38,7 @@ audiodecoder:
         Streams:
 ####### AAC Streams ##############
           - Name: tones_8k_2_64_aac #Stream name
-            PTS: #List of Presentation Time Stamps (per frame) in microseconds
+            PTS: #List of Presentation Time Stamps (per frame) in nanoseconds
               - 0
               - 128000000
               - 256000000
@@ -52,7 +52,7 @@ audiodecoder:
             trim: #Start and end trim points in Nano seconds
               - 0 #Start in Nano seconds
               - 0 #End
-            decode_time_threshold: 100000 #Time budget per frame for decoding, in microseconds
+            decode_time_threshold: 10000 #Delta in microseconds: allowed PTS difference from the input frame and extra decode time over the output frame duration
             rms_diff_threshold: 0.5 #Maximum allowed `rms` difference for output validation
           - Name: tones_11_025k_2_64_aac
             PTS:
@@ -69,7 +69,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_12k_2_64_aac
             PTS:
@@ -86,7 +86,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_16k_2_64_aac
             PTS:
@@ -103,7 +103,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_22_05k_2_96_aac
             PTS:
@@ -120,7 +120,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_24k_2_96_aac
             PTS:
@@ -137,7 +137,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_32k_2_64_aac
             PTS:
@@ -154,7 +154,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_44_1k_2_128_aac
             PTS:
@@ -171,7 +171,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_1_256_aac
             PTS:
@@ -188,7 +188,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_2_256_aac
             PTS:
@@ -205,7 +205,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_5_1_384_aac
             PTS:
@@ -222,7 +222,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_7_1_512_aac
             PTS:
@@ -239,7 +239,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_64k_2_256_aac
             PTS:
@@ -256,7 +256,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_88_2k_2_256_aac
             PTS:
@@ -273,7 +273,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_96k_2_384_aac
             PTS:
@@ -290,7 +290,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_96k_5_1_512_aac
             PTS:
@@ -307,7 +307,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_96k_7_1_1024_aac
             PTS:
@@ -324,7 +324,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 ####### AC3 Streams ##############
           - Name: tones_32k_1_64_ac3
@@ -342,7 +342,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_32k_2_64_ac3
             PTS:
@@ -359,7 +359,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_44_1k_1_64_ac3
             PTS:
@@ -376,7 +376,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_44_1k_2_96_ac3
             PTS:
@@ -393,7 +393,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_1_128_ac3
             PTS:
@@ -410,7 +410,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_2_192_ac3
             PTS:
@@ -427,7 +427,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_2_1_256_ac3
             PTS:
@@ -444,7 +444,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_3_0_256_ac3
             PTS:
@@ -461,7 +461,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_4_0_256_ac3
             PTS:
@@ -478,7 +478,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_5_0_384_ac3
             PTS:
@@ -495,7 +495,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: tones_48k_5_1_640_ac3
             PTS:
@@ -512,7 +512,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 ####### OPUS Streams ##############
           - Name: vts_opus_48k_1ch_64k_opus
@@ -528,7 +528,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_opus_48k_2ch_32k_opus
             PTS:
@@ -543,7 +543,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_opus_48k_2ch_64k_opus
             PTS:
@@ -558,7 +558,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_opus_48k_2ch_128k_opus
             PTS:
@@ -573,7 +573,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_opus_48k_6ch_256k_opus
             PTS:
@@ -588,7 +588,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
             csd_format: MP4_AUDIO_SPECIFIC_CONFIG #TODO: change to opus once hal defines the enum for opus csd format
 ####### EAC3 Streams ##############
@@ -607,7 +607,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_eac3_48k_2ch_128k_eac3
             PTS:
@@ -624,7 +624,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_eac3_48k_6ch_256k_eac3
             PTS:
@@ -641,7 +641,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
           - Name: vts_eac3_48k_6ch_512k_eac3
             PTS:
@@ -658,7 +658,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 
 

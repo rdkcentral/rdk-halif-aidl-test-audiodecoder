@@ -337,8 +337,10 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     }
     if (llabs(inputIt->framePTS - frame.framePTS) > deltaNs)
     {
-        /* end of stream tail: allowed up to one frame after the last input frame */
-        if (frame.framePTS > lastInputPTS && frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs)
+        /* end of stream tail: allowed only after the final stream frame is sent, up to one frame after it */
+        bool isFinalFrameSent = !mTestConfiguration.frameDetails.empty() &&
+                                (lastInputPTS == std::get<1>(mTestConfiguration.frameDetails.back()));
+        if (isFinalFrameSent && frame.framePTS > lastInputPTS && frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs)
         {
             UT_LOG_INFO("[Audio DecoderID: %d] Out Frame [PTS: %lld] after the last Input Frame (end of stream tail)",
                         mDecoderId.value, frame.framePTS);

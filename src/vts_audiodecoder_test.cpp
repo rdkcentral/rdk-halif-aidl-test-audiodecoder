@@ -68,6 +68,7 @@
 
 #define PTS_DELTA_NS        10    /* ns — acceptable tolerance for PTS spacing between decoded frames */
 #define MAX_FRAME_WAIT_TIME 500  /* ms — timeout for decoded frame output (must survive flush gaps) */
+#define SLOW_DECODE_TOLERANCE_US 50000  /* us — extra decode time allowed over the output frame duration (device scheduling jitter) */
 #define MAX_RETRY_COUNT 5        /* Maximum number of retries for waiting frames */
 
 class AVBufferSpaceListener : public BnAVBufferSpaceListener
@@ -309,11 +310,11 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
 
 /*
  * Counts frames whose PTS or decode time is out of range; validatePostLoopMetrics() checks the counts at
- * the end of the stream. decodeTime (yaml decode_time_threshold, us) is the delta for both:
+ * the end of the stream.
  *  - PTS: the decoder tracks and interpolates timestamps (e.g. resampling shifts them slightly), so the
- *    closest input PTS must be within the delta, not equal. Up to one frame after the last input frame
- *    is the end of stream tail and is allowed.
- *  - Decode time: up to the output frame duration plus the delta.
+ *    closest input PTS must be within decodeTime (yaml decode_time_threshold, us), not equal. Up to one
+ *    frame after the last input frame is the end of stream tail and is allowed.
+ *  - Decode time: up to the output frame duration plus SLOW_DECODE_TOLERANCE_US.
  */
 void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
@@ -361,7 +362,7 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld]: %lld (frame duration %lld)",
                 mDecoderId.value, frame.framePTS, inputIt->framePTS, decodeTimeUs, frameDurationUs);
 
-    if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + mTestConfiguration.decodeTime)
+    if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + SLOW_DECODE_TOLERANCE_US)
     {
         state.slowDecodeFrames++;
     }

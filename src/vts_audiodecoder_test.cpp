@@ -103,6 +103,8 @@ AudioDecoderTest::AudioDecoderTest(IAudioDecoder::Id decoderId, sp<IAudioDecoder
 
 AudioDecoderTest::~AudioDecoderTest()
 {
+    /* Safety net: close the session if the caller did not (no-op when already closed) */
+    closeDecoderSession();
     UT_LOG_INFO("AudioDecoderTest destroyed");
 }
 
@@ -621,6 +623,12 @@ void AudioDecoderTest::setupAudioDecoder()
 
 void AudioDecoderTest::teardownDecoder()
 {
+    /* Already closed */
+    if (mAudioDecoderController == nullptr)
+    {
+        return;
+    }
+
     /* Stop the decoder */
     AUDIODECODER_STOP_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 
@@ -630,6 +638,13 @@ void AudioDecoderTest::teardownDecoder()
     /* Destroy audio buffer pool and delete buffer listener */
     AVBUFFER_DESTROY_POOL_SUCCESS(mAVBufferManager, mAudioPool);
     mBufferListener = nullptr;
+    mAudioDecoderController = nullptr;
+}
+
+/* Stops and closes the decoder and destroys the pool, once the whole pipeline (decoder and sink) has completed */
+void AudioDecoderTest::closeDecoderSession()
+{
+    teardownDecoder();
 }
 
 void AudioDecoderTest::cleanupAudioDecoder()
@@ -853,7 +868,12 @@ void AudioDecoderTest::run(bool validateMetrics)
     /* Reset decodebufferavailable events */
     mControlListener->resetDecodeBufferAvailable();
 
-    teardownDecoder();
+    /* With a sink attached the decoder keeps running until the sink has consumed every frame;
+       the caller closes the session after the pipeline completes (same as the video decoder test) */
+    if (!mIsSinkAttached)
+    {
+        teardownDecoder();
+    }
 }
 
 /** @} */ // End of AUDIO_DECODER_HALTEST_HEADER

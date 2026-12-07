@@ -135,6 +135,7 @@ public:
     ~AudioDecoderTest();
 
     void run(bool validateMetrics);
+    void closeDecoderSession();
     void runForOutputMode(bool validateMetrics);
 
     void getDecoderMetrics(int32_t &framesDecoded, int32_t &decodeErrors, int32_t &framesDropped);

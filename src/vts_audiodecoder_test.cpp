@@ -616,6 +616,8 @@ void AudioDecoderTest::setupAudioDecoder()
 
     /* Create audio buffer pool */
     mBufferListener = new AVBufferSpaceListener();
+    /* handle stays -1 if creation fails, so teardown does not destroy a pool that was never created */
+    mAudioPool.handle = -1;
     AVBUFFER_CREATE_AUDIOPOOL_SUCCESS(mAVBufferManager, mSecureDecode, mDecoderId, mBufferListener, mAudioPool);
 
     return;
@@ -635,8 +637,15 @@ void AudioDecoderTest::teardownDecoder()
     /* Close the decoder */
     AUDIODECODER_CLOSE_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 
+    /* The decoder is stopped, so no new frame can arrive: free what nobody consumed, as destroyPool() fails with outstanding buffers */
+    cleanupAudioDecoder(false);
+
     /* Destroy audio buffer pool and delete buffer listener */
-    AVBUFFER_DESTROY_POOL_SUCCESS(mAVBufferManager, mAudioPool);
+    if (mAudioPool.handle >= 0)
+    {
+        AVBUFFER_DESTROY_POOL_SUCCESS(mAVBufferManager, mAudioPool);
+        mAudioPool.handle = -1;
+    }
     mBufferListener = nullptr;
     mAudioDecoderController = nullptr;
 }
@@ -647,27 +656,43 @@ void AudioDecoderTest::closeDecoderSession()
     teardownDecoder();
 }
 
-void AudioDecoderTest::cleanupAudioDecoder()
+/* Frees decoded frames still queued. Output frames are owned by the client and destroyPool() fails while any
+ * allocation is outstanding, so leftovers must be freed before the pool is destroyed.
+ * assertOnLeftover=true (after validation): waits for late frames and reports any as a failure.
+ * assertOnLeftover=false (teardown): leftovers are expected after an earlier, already reported failure
+ * (e.g. the sink stopped early), so they are only logged as a warning. */
+void AudioDecoderTest::cleanupAudioDecoder(bool assertOnLeftover)
 {
     DecodedAudioFrame_t decodedFrame;
-    while (mControlListener->getNextFrame(decodedFrame, 2000, true))
+    int32_t freedFrameCount = 0;
+    while (mControlListener->getNextFrame(decodedFrame, assertOnLeftover ? 2000 : 0, true))
     {
-        if(decodedFrame.frameBufferHandle != -1)
+        if (decodedFrame.frameBufferHandle != -1)
         {
-            bool isBufferValid;
+            if (assertOnLeftover)
+            {
+                UT_LOG_ERROR("[Audio DecoderID: %d] Frames received after the audio decoder has been stopped", mDecoderId.value);
+                UT_ASSERT_TRUE(false);
+            }
 
-            UT_LOG_ERROR("[Audio DecoderID: %d] Frames received after the audio decoder has been stopped", mDecoderId.value);
-            UT_ASSERT_TRUE(false);
-
+            bool isBufferValid = false;
             AVBUFFER_ISVALID_SUCCESS(mAVBufferManager, decodedFrame.frameBufferHandle, isBufferValid);
-
             if (isBufferValid)
             {
                 AVBUFFER_FREE_SUCCESS(mAVBufferManager, decodedFrame.frameBufferHandle);
+                freedFrameCount++;
             }
         }
     }
-    mControlListener->resetEndOfStream();
+    if (!assertOnLeftover && freedFrameCount > 0)
+    {
+        UT_LOG_WARNING("[Audio DecoderID: %d] Freed %d decoded frame(s) that were not consumed",
+                       mDecoderId.value, freedFrameCount);
+    }
+    if (assertOnLeftover)
+    {
+        mControlListener->resetEndOfStream();
+    }
 }
 
 void AudioDecoderTest::startDecoding()
@@ -818,7 +843,7 @@ void AudioDecoderTest::validateDecodedFrame()
     }
     validatePostLoopMetrics(state);
 
-    cleanupAudioDecoder();
+    cleanupAudioDecoder(true);
 }
 
 void AudioDecoderTest::run(bool validateMetrics)

@@ -737,8 +737,12 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                 }
 
                 // The 1-byte input is not a valid frame: a compressed decoder must report an error and
-                // must not output a frame. PCM has no decode step, so it is excluded.
-                if (_codec != audiodecoder::Codec::PCM)
+                // must not output a frame. PCM has no decode step and Dolby codecs are passed through
+                // undecoded, so they are excluded.
+                const bool isPassThroughCodec = (_codec == audiodecoder::Codec::DOLBY_AC3 ||
+                                                 _codec == audiodecoder::Codec::DOLBY_AC3_PLUS ||
+                                                 _codec == audiodecoder::Codec::DOLBY_AC3_PLUS_JOC);
+                if (_codec != audiodecoder::Codec::PCM && !isPassThroughCodec)
                 {
                     auto errorWaitEnd = chrono::steady_clock::now() + chrono::milliseconds(MAX_FINAL_STATE_WAIT_MS);
                     while (eventListener->getErrorCount() == 0 && chrono::steady_clock::now() < errorWaitEnd)

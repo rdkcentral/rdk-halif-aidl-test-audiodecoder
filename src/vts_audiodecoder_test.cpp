@@ -474,6 +474,7 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
     /* SOC_PROPRIETARY pass-through: no further checks needed */
     if (state.isPassThrough)
     {
+        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY pass-through: no further checks needed", mDecoderId.value);
         return;
     }
 

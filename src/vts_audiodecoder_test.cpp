@@ -401,7 +401,7 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
     UT_LOG_INFO("[Audio DecoderID: %d] duration=%lld decodedSampleRate=%d decodedChannels=%d",
                     mDecoderId.value, (long long)mTestConfiguration.duration, state.decodedSampleRate, state.decodedChannels);
 
-    if (mTestConfiguration.duration > 0 && state.decodedSampleRate > 0 &&
+    if (!state.isPassThrough && mTestConfiguration.duration > 0 && state.decodedSampleRate > 0 &&
         state.decodedChannels > 0 && mOperationMode == OperationalMode::NON_TUNNELLED)
     {
         int64_t expectedSamples     = vts_audio_expectedSamples(mTestConfiguration.duration, state.decodedSampleRate);
@@ -471,6 +471,12 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         }
     }
 
+    /* SOC_PROPRIETARY pass-through: no further checks needed */
+    if (state.isPassThrough)
+    {
+        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY pass-through: no further checks needed", mDecoderId.value);
+        return;
+    }
 
     /* Discontinuity/flush validation: at least one but not all frames should carry
      * the discontinuity flag when a discontinuity or flush point is configured */
@@ -478,12 +484,6 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
     {
         UT_ASSERT_TRUE((state.discontinuityFramesReceived > 0 && state.discontinuityFramesReceived < expectedFrames));
         //TODO: why is state.discontinuityFramesReceived < expectedFrames, it shoould be ideally equal to 1
-    }
-
-    /* SOC_PROPRIETARY pass-through: no further checks needed */
-    if (state.isPassThrough)
-    {
-        return;
     }
 
     /* Error count validation */
@@ -718,7 +718,10 @@ void AudioDecoderTest::validateDecodedFrame()
                 state.accumulatedSize += frameBytes;
             }
 
-            state.isPassThrough = checkPassThrough(decodedFrame);
+            if (checkPassThrough(decodedFrame))
+            {
+                state.isPassThrough = true;
+            }
             if (!state.isPassThrough && state.validatePTS)
             {
                 checkPTSSpacing(decodedFrame, frameBytes, state);

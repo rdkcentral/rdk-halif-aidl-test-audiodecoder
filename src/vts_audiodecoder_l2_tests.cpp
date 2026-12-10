@@ -707,6 +707,16 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                     UT_LOG_WARNING("[Codec: %s] onFrameOutput received for invalid 1-byte input: PTS=%lld, handle=0x%llx",
                                    audiodecoder::toString(_codec).c_str(), static_cast<long long>(decodedFrame.framePTS),
                                    static_cast<unsigned long long>(decodedFrame.frameBufferHandle));
+
+                    // Latch pass-through before the invalid-handle skip so no callback is missed.
+                    if (decodedFrame.isMetaAvailable &&
+                        decodedFrame.frameType == com::rdk::hal::audiodecoder::FrameType::SOC_PROPRIETARY)
+                    {
+                        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY(pass-through) output detected. "
+                                       "Skipping decoded-frame validation.", decoderId.value);
+                        isPassThrough = true;
+                    }
+
                     if (decodedFrame.frameBufferHandle == -1)
                     {
                         continue;
@@ -717,14 +727,6 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                     {
                         AVBUFFER_FREE_SUCCESS(avBufferManager, decodedFrame.frameBufferHandle);
                     }
-                }
-
-                if (decodedFrame.isMetaAvailable &&
-                    decodedFrame.frameType == com::rdk::hal::audiodecoder::FrameType::SOC_PROPRIETARY)
-                {
-                    UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY(pass-through) output detected. "
-                                   "Skipping decoded-frame validation.", decoderId.value);
-                    isPassThrough = true;
                 }
 
                 // Post-EOS buffer: decode rejected it, so ownership stayed with VTS.
@@ -762,9 +764,13 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                         }
                         UT_ASSERT_TRUE(eventListener->getErrorCount() > 0)
                             << "Codec " << audiodecoder::toString(_codec) << " did not report onDecodeError for invalid 1-byte input";
+
+                        UT_ASSERT_EQUAL(outputFramesReceived, 0)
+                            << "Codec " << audiodecoder::toString(_codec) << " output a frame for invalid 1-byte input";
+                    } else {
+                            UT_ASSERT_TRUE(outputFramesReceived > 0)
+                                << "Codec " << audiodecoder::toString(_codec) << " did not output a frame for invalid 1-byte input";
                     }
-                    UT_ASSERT_TRUE(outputFramesReceived > 0)
-                        << "Codec " << audiodecoder::toString(_codec) << " output a frame for invalid 1-byte input";
                 }
 
                 AVBUFFER_DESTROY_POOL_SUCCESS(avBufferManager, audioPool);

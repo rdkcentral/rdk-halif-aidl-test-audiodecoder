@@ -138,8 +138,18 @@ public:
     void runForOutputMode(bool validateMetrics);
 
     void getDecoderMetrics(int32_t &framesDecoded, int32_t &decodeErrors, int32_t &framesDropped);
+    void getFinalDecoderMetrics(int32_t& framesDecoded, int32_t& decodeErrors,
+                                int32_t& framesDropped) const
+    {
+        framesDecoded = mFinalFramesDecoded;
+        decodeErrors = mFinalDecodeErrors;
+        framesDropped = mFinalFramesDropped;
+    }
 
 private:
+    int32_t mFinalFramesDecoded = -1;
+    int32_t mFinalDecodeErrors = -1;
+    int32_t mFinalFramesDropped = -1;
     IAudioDecoder::Id mDecoderId;
     sp<IAudioDecoder> mDecoderHandle;
     sp<AudioDecoderControllerListener> mControlListener;

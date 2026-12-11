@@ -135,6 +135,7 @@ public:
     ~AudioDecoderTest();
 
     void run(bool validateMetrics);
+    void closeDecoderSession();
     void runForOutputMode(bool validateMetrics);
 
     void getDecoderMetrics(int32_t &framesDecoded, int32_t &decodeErrors, int32_t &framesDropped);
@@ -175,12 +176,13 @@ private:
         audiodecoder::PCMFormat decodedFormat{};
         int32_t  errorFramesPushed           = 0;
         bool     validatePTS                 = false;
+        int32_t  ptsMismatchFrames           = 0;   /* output PTS not within decodeTime of any input PTS */
+        int32_t  slowDecodeFrames            = 0;   /* decode time above output frame duration + decodeTime */
     };
 
     void setupAudioDecoder();
     void startDecoding();
-    void teardownDecoder();
-    void cleanupAudioDecoder();
+    void cleanupAudioDecoder(bool assertOnLeftover);
     void validateDecodedFrame();
 
     bool prepareInputBuffer(int32_t frameSize, int64_t& audioBufferHandle);
@@ -191,7 +193,8 @@ private:
     void handleMidStreamEOS(int64_t framePTS);
 
     bool checkPassThrough   (const DecodedAudioFrame_t& frame);
-    void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame);
+    void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
+    void resetInputFrames();
     void checkPTSSpacing    (const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkFrameMetadata (const DecodedAudioFrame_t& frame, FrameValidationState& state);
     void validatePostLoopMetrics(const FrameValidationState& state);

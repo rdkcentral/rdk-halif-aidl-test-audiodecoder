@@ -182,7 +182,6 @@ private:
 
     void setupAudioDecoder();
     void startDecoding();
-    void teardownDecoder();
     void cleanupAudioDecoder(bool assertOnLeftover);
     void validateDecodedFrame();
 

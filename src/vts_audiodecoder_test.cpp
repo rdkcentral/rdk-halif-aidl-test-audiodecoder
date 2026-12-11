@@ -624,7 +624,8 @@ void AudioDecoderTest::setupAudioDecoder()
     return;
 }
 
-void AudioDecoderTest::teardownDecoder()
+/* Stops and closes the decoder and destroys the pool, once the whole pipeline (decoder and sink) has completed */
+void AudioDecoderTest::closeDecoderSession()
 {
     /* Already closed */
     if (mAudioDecoderController == nullptr)
@@ -649,12 +650,6 @@ void AudioDecoderTest::teardownDecoder()
     }
     mBufferListener = nullptr;
     mAudioDecoderController = nullptr;
-}
-
-/* Stops and closes the decoder and destroys the pool, once the whole pipeline (decoder and sink) has completed */
-void AudioDecoderTest::closeDecoderSession()
-{
-    teardownDecoder();
 }
 
 /* Frees decoded frames still queued. Output frames are owned by the client and destroyPool() fails while any
@@ -898,7 +893,7 @@ void AudioDecoderTest::run(bool validateMetrics)
        the caller closes the session after the pipeline completes (same as the video decoder test) */
     if (!mIsSinkAttached)
     {
-        teardownDecoder();
+        closeDecoderSession();
     }
 }
 

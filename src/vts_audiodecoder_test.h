@@ -178,6 +178,8 @@ private:
         bool     validatePTS                 = false;
         int32_t  ptsMismatchFrames           = 0;   /* output PTS not within decodeTime of any input PTS */
         int32_t  slowDecodeFrames            = 0;   /* decode time above output frame duration + decodeTime */
+        bool     isOverallDecodeCheck        = false; /* input and output sample rate differ: check the overall decode time */
+        chrono::steady_clock::time_point lastReceiveTime; /* last decoded frame received */
     };
 
     void setupAudioDecoder();

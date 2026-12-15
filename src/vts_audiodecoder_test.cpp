@@ -324,6 +324,23 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
         return;
     }
 
+    /* Different output sample rate (known from the frame metadata): switch to the overall decode time check.
+     * Not with stop / flush / mid-stream EOS, which restart the input frames */
+    bool hasControlPoints = (mTestConfiguration.stopPts != -1) || (mTestConfiguration.flushPts != -1) ||
+                            (mTestConfiguration.flushRestPts != -1) || (mTestConfiguration.eosPts != -1);
+    if (!state.isOverallDecodeCheck && !hasControlPoints && state.decodedSampleRate > 0 &&
+        state.decodedSampleRate != mTestConfiguration.sampleRate)
+    {
+        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: checking the overall decode time",
+                    mDecoderId.value, mTestConfiguration.sampleRate, state.decodedSampleRate);
+        state.isOverallDecodeCheck = true;
+    }
+    if (state.isOverallDecodeCheck)
+    {
+        state.lastReceiveTime = frame.receiveTime;
+        return;
+    }
+
     const int64_t deltaNs = mTestConfiguration.decodeTime * 1000;
     const int64_t lastInputPTS = mInputFrame.back().framePTS;
     /* input frame spacing; also used as the frame duration when no PCM buffer is returned (tunnelled) */
@@ -453,6 +470,37 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
                 mDecoderId.value, state.ptsMismatchFrames, state.slowDecodeFrames);
     UT_ASSERT_EQUAL(state.ptsMismatchFrames, 0);
     UT_ASSERT_EQUAL(state.slowDecodeFrames, 0);
+
+    /* Overall decode time: first input frame sent to last decoded frame received, within the stream duration
+     * plus the time spent sending the input (gaps between input frames: decoderDelay sleeps, queue-full waits) */
+    if (state.isOverallDecodeCheck)
+    {
+        const auto& frames = mTestConfiguration.frameDetails;
+        int64_t streamDurationUs = mTestConfiguration.duration / 1000;
+        if (streamDurationUs <= 0 && frames.size() > 1)
+        {
+            /* no yaml duration: first to last input PTS plus one input frame */
+            int64_t firstPTS = get<1>(frames.front());
+            int64_t lastPTS  = get<1>(frames.back());
+            int64_t inputFrameNs = lastPTS - get<1>(frames[frames.size() - 2]);
+            streamDurationUs = (lastPTS - firstPTS + inputFrameNs) / 1000;
+        }
+
+        chrono::steady_clock::time_point firstSendTime, lastSendTime;
+        {
+            lock_guard<mutex> lock(mInputFrameMutex);
+            firstSendTime = mInputFrame.front().sendTime;
+            lastSendTime  = mInputFrame.back().sendTime;
+        }
+        int64_t inputSendUs   = chrono::duration_cast<chrono::microseconds>(lastSendTime - firstSendTime).count();
+        int64_t totalDecodeUs = chrono::duration_cast<chrono::microseconds>(state.lastReceiveTime - firstSendTime).count();
+        int64_t allowedUs     = streamDurationUs + inputSendUs;
+
+        UT_LOG_INFO("[Audio DecoderID: %d] Overall decode time in micro second: %lld (allowed %lld = stream duration %lld + input send time %lld)",
+                    mDecoderId.value, (long long)totalDecodeUs, (long long)allowedUs,
+                    (long long)streamDurationUs, (long long)inputSendUs);
+        UT_ASSERT_TRUE(totalDecodeUs <= allowedUs);
+    }
 
     UT_LOG_INFO("[Audio DecoderID: %d] duration=%lld decodedSampleRate=%d decodedChannels=%d",
                     mDecoderId.value, (long long)mTestConfiguration.duration, state.decodedSampleRate, state.decodedChannels);

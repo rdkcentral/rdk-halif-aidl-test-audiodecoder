@@ -178,8 +178,7 @@ private:
         int32_t  errorFramesPushed           = 0;
         bool     validatePTS                 = false;
         int32_t  ptsMismatchFrames           = 0;   /* output PTS not within decodeTime of any input PTS */
-        int32_t  slowDecodeFrames            = 0;   /* decode time above output frame duration + decodeTime */
-        bool     isOverallDecodeCheck        = false; /* input and output sample rate differ: check the overall decode time */
+        int32_t  slowDecodeFrames            = 0;   /* decode time above output frame duration + SLOW_DECODE_TOLERANCE_US */
         chrono::steady_clock::time_point lastReceiveTime; /* last decoded frame received */
     };
 
@@ -197,7 +196,6 @@ private:
 
     bool checkPassThrough   (const DecodedAudioFrame_t& frame);
     void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
-    void resetInputFrames();
     void checkPTSSpacing    (const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkFrameMetadata (const DecodedAudioFrame_t& frame, FrameValidationState& state);
     void validatePostLoopOutput(const FrameValidationState& state);

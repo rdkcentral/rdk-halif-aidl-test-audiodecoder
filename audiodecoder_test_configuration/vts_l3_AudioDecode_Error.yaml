@@ -53,7 +53,7 @@ audiodecoder:
               - 0 #Start in Nano seconds
               - 0 #End
             rms_diff_threshold: 0.5 #Maximum allowed `rms` difference for output validation
-            decode_time_threshold: 10000 #Delta in microseconds: allowed PTS difference from the input frame and extra decode time over the output frame duration
+            decode_time_threshold: 10000 #Delta in microseconds: allowed PTS difference from the input frame
           - Name: tones_48k_2_256_random_aac
             PTS:
               - 0

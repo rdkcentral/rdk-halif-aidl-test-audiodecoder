@@ -52,7 +52,7 @@ audiodecoder:
             trim: #Start and end trim points in Nano seconds
               - 0 #Start in Nano seconds
               - 0 #End
-            decode_time_threshold: 10000 #Delta in microseconds: allowed PTS difference from the input frame and extra decode time over the output frame duration
+            decode_time_threshold: 10000 #Delta in microseconds: allowed PTS difference from the input frame
             rms_diff_threshold: 0.5 #Maximum allowed `rms` difference for output validation
           - Name: tones_11_025k_2_64_aac
             PTS:

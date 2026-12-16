@@ -194,7 +194,6 @@ void AudioDecoderTest::handleControlPoints(int64_t framePTS)
     if (mTestConfiguration.stopPts == framePTS)
     {
         AUDIODECODER_STOP_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
-        resetInputFrames();
         AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
     }
 
@@ -206,14 +205,12 @@ void AudioDecoderTest::handleControlPoints(int64_t framePTS)
     if (mTestConfiguration.flushPts == framePTS)
     {
         AUDIODECODER_FLUSH_SUCCESS(mDecoderHandle, mAudioDecoderController, false, true);
-        resetInputFrames();
         AUDIODECODER_SIGNAL_DISCONTINUITY_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
     }
 
     if (mTestConfiguration.flushRestPts == framePTS)
     {
         AUDIODECODER_FLUSH_SUCCESS(mDecoderHandle, mAudioDecoderController, true, true);
-        resetInputFrames();
         AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
     }
 }
@@ -226,13 +223,6 @@ void AudioDecoderTest::trackInputFrame(int64_t framePTS, bool errorFrame)
     inputFrame.isErrorFrame = errorFrame;
     lock_guard<mutex> lock(mInputFrameMutex);
     mInputFrame.push_back(inputFrame);
-}
-
-/* Frames sent before stop / flush / mid-stream EOS may never be output, so the input list restarts there */
-void AudioDecoderTest::resetInputFrames()
-{
-    lock_guard<mutex> lock(mInputFrameMutex);
-    mInputFrame.clear();
 }
 
 audiodecoder::InputBufferMetadata AudioDecoderTest::buildMetadata(size_t frameIndex, int64_t framePTS)
@@ -304,21 +294,10 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
     /* TODO: stop will not reset the metrics as per the spec, so any accumulated metrics before this point will persist
        If in future spec changes to reset metrics on stop(), this section may need to be updated accordingly */
     AUDIODECODER_STOP_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
-    resetInputFrames();
     AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 }
 
-/*
- * Counts frames whose PTS or decode time is out of range; validatePostLoopOutput() checks the counts at
- * the end of the stream.
- *  - PTS: the decoder tracks and interpolates timestamps (e.g. resampling shifts them slightly), so the
- *    closest input PTS must be within decodeTime (yaml decode_time_threshold, us), not equal. Up to one
- *    frame after the last input frame is the end of stream tail and is allowed (its decode time is still checked,
- *    from the later of the final input send and the final signalEOS()).
- *  - Decode time: up to the output frame duration plus SLOW_DECODE_TOLERANCE_US.
- * When the output sample rate differs from the input, the overall decode time is also checked
- * (validatePostLoopOutput()), in addition to the per-frame PTS and decode time checks above.
- */
+/* Counts PTS mismatch and slow decode frames; validatePostLoopOutput() checks the counts at the end of the stream */
 void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
     lock_guard<mutex> lock(mInputFrameMutex);
@@ -327,74 +306,44 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
         return;
     }
 
-    /* Different output sample rate (known from the frame metadata): add the overall decode time check.
-     * Not with stop / flush / mid-stream EOS, which restart the input frames */
-    bool hasControlPoints = (mTestConfiguration.stopPts != -1) || (mTestConfiguration.flushPts != -1) ||
-                            (mTestConfiguration.flushRestPts != -1) || (mTestConfiguration.eosPts != -1);
-    if (!state.isOverallDecodeCheck && !hasControlPoints && state.decodedSampleRate > 0 &&
-        state.decodedSampleRate != mTestConfiguration.sampleRate)
+    int64_t deltaNs      = mTestConfiguration.decodeTime * 1000;
+    int64_t lastInputPTS = mInputFrame.back().framePTS;
+    int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
+
+    /* PTS: decoder may interpolate the PTS (e.g. resampling), so the closest input PTS must be within deltaNs */
+    auto inputIt = min_element(mInputFrame.begin(), mInputFrame.end(),
+        [&frame](const InputAudioFrame_t& a, const InputAudioFrame_t& b) {
+            return llabs(a.framePTS - frame.framePTS) < llabs(b.framePTS - frame.framePTS);
+        });
+
+    /* End of stream tail: one extra frame after the final input frame is allowed */
+    bool isPTSMatch       = llabs(inputIt->framePTS - frame.framePTS) <= deltaNs;
+    bool isFinalFrameSent = !mTestConfiguration.frameDetails.empty() &&
+                            (lastInputPTS == get<1>(mTestConfiguration.frameDetails.back()));
+    bool isTailFrame      = !isPTSMatch && isFinalFrameSent && (frame.framePTS > lastInputPTS) &&
+                            (frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs);
+
+    if (!isPTSMatch && !isTailFrame)
     {
-        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: also checking the overall decode time",
-                    mDecoderId.value, mTestConfiguration.sampleRate, state.decodedSampleRate);
-        state.isOverallDecodeCheck = true;
-    }
-    if (state.isOverallDecodeCheck)
-    {
-        /* for the overall decode time check; the per-frame PTS/tail and decode time checks below still run */
-        state.lastReceiveTime = frame.receiveTime;
+        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame PTS",
+                     mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
+        state.ptsMismatchFrames++;
+        return;
     }
 
-    const int64_t deltaNs = mTestConfiguration.decodeTime * 1000;
-    const int64_t lastInputPTS = mInputFrame.back().framePTS;
-    /* input frame spacing; also used as the frame duration when no PCM buffer is returned (tunnelled) */
-    const int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
-
-    /* input frame with the closest PTS */
-    auto inputIt = mInputFrame.begin();
-    for (auto it = mInputFrame.begin(); it != mInputFrame.end(); ++it)
-    {
-        if (llabs(it->framePTS - frame.framePTS) < llabs(inputIt->framePTS - frame.framePTS))
-        {
-            inputIt = it;
-        }
-    }
-    bool isTailFrame = false;
-    if (llabs(inputIt->framePTS - frame.framePTS) > deltaNs)
-    {
-        /* end of stream tail: allowed only after the final stream frame is sent, up to one frame after it */
-        bool isFinalFrameSent = !mTestConfiguration.frameDetails.empty() &&
-                                (lastInputPTS == std::get<1>(mTestConfiguration.frameDetails.back()));
-        if (isFinalFrameSent && frame.framePTS > lastInputPTS && frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs)
-        {
-            /* exempt from the PTS match only; its decode time is still checked below */
-            UT_LOG_INFO("[Audio DecoderID: %d] Out Frame [PTS: %lld] after the last Input Frame (end of stream tail)",
-                        mDecoderId.value, frame.framePTS);
-            isTailFrame = true;
-        }
-        else
-        {
-            UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame PTS",
-                         mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
-            state.ptsMismatchFrames++;
-            return;
-        }
-    }
-
-    /* Decode time from the matched input frame (for the tail: the final input frame). A resampler usually releases
-     * the tail on EOS, and the test may wait (decoderDelay) before signalEOS(), so for the tail the time starts at
-     * the later of the final input send and the final signalEOS() call */
-    chrono::steady_clock::time_point startTime = inputIt->sendTime;
+    /* Decode time: tail frame is released on EOS, so its time starts from the final signalEOS() */
+    auto startTime = inputIt->sendTime;
     if (isTailFrame && mFinalEosSignalTime > startTime && mFinalEosSignalTime <= frame.receiveTime)
     {
         startTime = mFinalEosSignalTime;
     }
-    int64_t decodeTimeUs  = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
+    int64_t decodeTimeUs    = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
     int64_t frameDurationUs = (frameBytes > 0) ? vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
-                                                                          state.decodedChannels, state.decodedFormat) / 1000
+                                                    state.decodedChannels, state.decodedFormat) / 1000
                                                : inputFrameNs / 1000;
     UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld%s]: %lld (frame duration %lld)",
-                mDecoderId.value, frame.framePTS, inputIt->framePTS,
-                (startTime == inputIt->sendTime) ? "" : ", from EOS signal", decodeTimeUs, frameDurationUs);
+                mDecoderId.value, frame.framePTS, inputIt->framePTS, isTailFrame ? ", end of stream tail" : "",
+                decodeTimeUs, frameDurationUs);
 
     if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + SLOW_DECODE_TOLERANCE_US)
     {
@@ -488,35 +437,27 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
     UT_ASSERT_EQUAL(state.ptsMismatchFrames, 0);
     UT_ASSERT_EQUAL(state.slowDecodeFrames, 0);
 
-    /* Overall decode time: first input frame sent to last decoded frame received, within the stream duration
-     * plus the time spent sending the input (gaps between input frames: decoderDelay sleeps, queue-full waits) */
-    if (state.isOverallDecodeCheck)
+    /* Overall decode time (only when the decoder resamples without stop / flush / mid-stream EOS):
+     * first input sent to last output received must be within stream duration + input send time */
+    bool hasControlPoints = (mTestConfiguration.stopPts != -1) || (mTestConfiguration.flushPts != -1) ||
+                            (mTestConfiguration.flushRestPts != -1) || (mTestConfiguration.eosPts != -1);
+    if (!hasControlPoints && state.decodedSampleRate > 0 && state.decodedSampleRate != mTestConfiguration.sampleRate)
     {
         const auto& frames = mTestConfiguration.frameDetails;
         int64_t streamDurationUs = mTestConfiguration.duration / 1000;
         if (streamDurationUs <= 0 && frames.size() > 1)
         {
-            /* no yaml duration: first to last input PTS plus one input frame */
-            int64_t firstPTS = get<1>(frames.front());
             int64_t lastPTS  = get<1>(frames.back());
-            int64_t inputFrameNs = lastPTS - get<1>(frames[frames.size() - 2]);
-            streamDurationUs = (lastPTS - firstPTS + inputFrameNs) / 1000;
+            streamDurationUs = (lastPTS - get<1>(frames.front()) + lastPTS - get<1>(frames[frames.size() - 2])) / 1000;
         }
 
-        chrono::steady_clock::time_point firstSendTime, lastSendTime;
-        {
-            lock_guard<mutex> lock(mInputFrameMutex);
-            firstSendTime = mInputFrame.front().sendTime;
-            lastSendTime  = mInputFrame.back().sendTime;
-        }
-        int64_t inputSendUs   = chrono::duration_cast<chrono::microseconds>(lastSendTime - firstSendTime).count();
-        int64_t totalDecodeUs = chrono::duration_cast<chrono::microseconds>(state.lastReceiveTime - firstSendTime).count();
-        int64_t allowedUs     = streamDurationUs + inputSendUs;
-
-        UT_LOG_INFO("[Audio DecoderID: %d] Overall decode time in micro second: %lld (allowed %lld = stream duration %lld + input send time %lld)",
-                    mDecoderId.value, (long long)totalDecodeUs, (long long)allowedUs,
-                    (long long)streamDurationUs, (long long)inputSendUs);
-        UT_ASSERT_TRUE(totalDecodeUs <= allowedUs);
+        lock_guard<mutex> lock(mInputFrameMutex);
+        int64_t inputSendUs   = chrono::duration_cast<chrono::microseconds>(mInputFrame.back().sendTime - mInputFrame.front().sendTime).count();
+        int64_t totalDecodeUs = chrono::duration_cast<chrono::microseconds>(state.lastReceiveTime - mInputFrame.front().sendTime).count();
+        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: Overall decode time in micro second: %lld (allowed %lld + %lld)",
+                    mDecoderId.value, mTestConfiguration.sampleRate, state.decodedSampleRate,
+                    (long long)totalDecodeUs, (long long)streamDurationUs, (long long)inputSendUs);
+        UT_ASSERT_TRUE(totalDecodeUs <= streamDurationUs + inputSendUs);
     }
 
     UT_LOG_INFO("[Audio DecoderID: %d] duration=%lld decodedSampleRate=%d decodedChannels=%d",
@@ -721,11 +662,8 @@ void AudioDecoderTest::closeDecoderSession()
     mAudioDecoderController = nullptr;
 }
 
-/* Frees decoded frames still queued. Output frames are owned by the client and destroyPool() fails while any
- * allocation is outstanding, so leftovers must be freed before the pool is destroyed.
- * assertOnLeftover=true (after validation): waits for late frames and reports any as a failure.
- * assertOnLeftover=false (teardown): leftovers are expected after an earlier, already reported failure
- * (e.g. the sink stopped early), so they are only logged as a warning. */
+/* Frees decoded frames still queued, as destroyPool() fails with outstanding buffers.
+ * assertOnLeftover: true after validation (leftover is a failure), false at teardown (only a warning) */
 void AudioDecoderTest::cleanupAudioDecoder(bool assertOnLeftover)
 {
     DecodedAudioFrame_t decodedFrame;
@@ -909,6 +847,7 @@ void AudioDecoderTest::validateDecodedFrame()
         }
 
         /* check frame decode latency for the current decoded frame */
+        state.lastReceiveTime = decodedFrame.receiveTime;
         frameDecodeLatencyCheck(decodedFrame, frameBytes, state);
     }
     validatePostLoopOutput(state);

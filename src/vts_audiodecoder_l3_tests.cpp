@@ -169,7 +169,7 @@ public:
     {
         bool isTestExecuted = false;
         bool isSinkAttached = false;
-        bool validateMetrics = true;
+        bool validateOutput = true;
 
         try {
             for (const auto& [_decoderId, decoderHandle, controlListener, eventListener, capabilities] : mAudioDecoderList)
@@ -192,7 +192,7 @@ public:
                                                 eventListener, mAVBufferManager, mAVbufferHelper,
                                                 secureDecode, testConfig, isSinkAttached);
 
-                    decodeTest.run(validateMetrics);
+                    decodeTest.run(validateOutput);
                 } /* decodeTest destructor called here — destroyPool fires before metrics check */
 
                 /* Get heap metrics */
@@ -220,7 +220,7 @@ public:
     bool runConcurrentDecode(testConfiguration_t& testConfig, bool secureDecode)
     {
         bool isSinkAttached = false;
-        bool validateMetrics = true;
+        bool validateOutput = true;
         bool isTestExecuted = false;
 
         try {
@@ -248,7 +248,7 @@ public:
                                                                     mAVBufferManager, mAVbufferHelper,
                                                                     secureDecode, testConfig, isSinkAttached);
                     threads.emplace_back(&AudioDecoderTest::run,
-                                         decoderTest.get(), validateMetrics);
+                                         decoderTest.get(), validateOutput);
 
                     decoderTests.push_back(std::move(decoderTest));
 

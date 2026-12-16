@@ -134,9 +134,9 @@ public:
 
     ~AudioDecoderTest();
 
-    void run(bool validateMetrics);
+    void run(bool validateOutput);
     void closeDecoderSession();
-    void runForOutputMode(bool validateMetrics);
+    void runForOutputMode(bool validateOutput);
 
     void getDecoderMetrics(int32_t &framesDecoded, int32_t &decodeErrors, int32_t &framesDropped);
 
@@ -199,7 +199,7 @@ private:
     void resetInputFrames();
     void checkPTSSpacing    (const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkFrameMetadata (const DecodedAudioFrame_t& frame, FrameValidationState& state);
-    void validatePostLoopMetrics(const FrameValidationState& state);
+    void validatePostLoopOutput(const FrameValidationState& state);
 };
 
 #endif //__VTS_AUDIODECODER_TEST_H__

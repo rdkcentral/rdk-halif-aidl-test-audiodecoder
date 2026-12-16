@@ -309,12 +309,14 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
 }
 
 /*
- * Counts frames whose PTS or decode time is out of range; validatePostLoopMetrics() checks the counts at
+ * Counts frames whose PTS or decode time is out of range; validatePostLoopOutput() checks the counts at
  * the end of the stream.
  *  - PTS: the decoder tracks and interpolates timestamps (e.g. resampling shifts them slightly), so the
  *    closest input PTS must be within decodeTime (yaml decode_time_threshold, us), not equal. Up to one
  *    frame after the last input frame is the end of stream tail and is allowed.
  *  - Decode time: up to the output frame duration plus SLOW_DECODE_TOLERANCE_US.
+ * When the output sample rate differs from the input, decoded frames need not line up with the input frames,
+ * so only the overall decode time is checked (validatePostLoopOutput()).
  */
 void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
@@ -464,7 +466,7 @@ void AudioDecoderTest::checkFrameMetadata(const DecodedAudioFrame_t& frame, Fram
     }
 }
 
-void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state)
+void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
 {
     UT_LOG_INFO("[Audio DecoderID: %d] Decode latency: PTS mismatch frames=%d slow decode frames=%d",
                 mDecoderId.value, state.ptsMismatchFrames, state.slowDecodeFrames);
@@ -518,7 +520,7 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
             expectedSamples -= trimRemovedSamples;
         }
 
-        UT_LOG_INFO("[Audio DecoderID: %d] Resampling validation: totalDecodedSamples=%lld expectedSamples=%lld (-trimed: %lld) decodeErrors=%d",
+        UT_LOG_INFO("[Audio DecoderID: %d] Resampling validation: totalDecodedSamples=%lld expectedSamples=%lld (-trimed: %lld) errorFramesPushed=%d",
                     mDecoderId.value, (long long)totalDecodedSamples, (long long)expectedSamples, (long long)trimRemovedSamples, state.errorFramesPushed);
 
         if (state.errorFramesPushed > 0)
@@ -545,6 +547,8 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
     int32_t expectedFrames = state.isPassThrough ? mTestConfiguration.numOfFrames
                                                  : mTestConfiguration.numOfFrames - state.errorFramesPushed;
 
+    /* ---- HAL metrics (METRIC_* read via getProperty()) and callback counts (onDecodeError) ---- */
+
     /* Frame count: METRIC_FRAMES_DECODED compared against yaml num_of_frames is the authoritative
      * check. Applies to all codec types including SOC_PROPRIETARY pass-through.
      * When flush is configured use relaxed (<=) checks.
@@ -554,8 +558,8 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
 
     getDecoderMetrics(metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
 
-    UT_LOG_DEBUG("Final Decoder Metrics: Codec: %d, Frames Decoded=%d, Decode Errors=%d, Frames Dropped=%d",
-        mTestConfiguration.codec, metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
+    UT_LOG_DEBUG("[Audio DecoderID: %d] Final Decoder Metrics: Codec: %d, METRIC_FRAMES_DECODED=%d, METRIC_DECODE_ERRORS=%d, METRIC_FRAMES_DROPPED=%d",
+        mDecoderId.value, mTestConfiguration.codec, metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
 
     int32_t metricsExpectedDecoded = expectedFrames;
     int32_t metricsExpectedErrors  = state.errorFramesPushed;
@@ -590,8 +594,10 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         return;
     }
 
-    /* Error count validation */
+    /* Callback count: onDecodeError() callbacks vs error frames pushed from the yaml */
     UT_ASSERT_EQUAL(totalReceivedErrors, state.errorFramesPushed);
+
+    /* HAL metrics: METRIC_DECODE_ERRORS / METRIC_FRAMES_DROPPED (-1 = not supported, skipped) */
 
     if ((mTestConfiguration.flushPts == -1) && (mTestConfiguration.flushRestPts == -1))
     {
@@ -885,12 +891,12 @@ void AudioDecoderTest::validateDecodedFrame()
         /* check frame decode latency for the current decoded frame */
         frameDecodeLatencyCheck(decodedFrame, frameBytes, state);
     }
-    validatePostLoopMetrics(state);
+    validatePostLoopOutput(state);
 
     cleanupAudioDecoder(true);
 }
 
-void AudioDecoderTest::run(bool validateMetrics)
+void AudioDecoderTest::run(bool validateOutput)
 {
     setupAudioDecoder();
     if (!mDecoderSetup)
@@ -903,7 +909,7 @@ void AudioDecoderTest::run(bool validateMetrics)
 
     thread validateThread;
 
-    if (validateMetrics && !mIsSinkAttached)
+    if (validateOutput && !mIsSinkAttached)
         validateThread = thread(&AudioDecoderTest::validateDecodedFrame, this);
 
     startDecoding();

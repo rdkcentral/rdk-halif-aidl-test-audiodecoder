@@ -315,8 +315,8 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
  *    closest input PTS must be within decodeTime (yaml decode_time_threshold, us), not equal. Up to one
  *    frame after the last input frame is the end of stream tail and is allowed.
  *  - Decode time: up to the output frame duration plus SLOW_DECODE_TOLERANCE_US.
- * When the output sample rate differs from the input, decoded frames need not line up with the input frames,
- * so only the overall decode time is checked (validatePostLoopOutput()).
+ * When the output sample rate differs from the input, the overall decode time is also checked
+ * (validatePostLoopOutput()), in addition to the per-frame PTS and decode time checks above.
  */
 void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
@@ -326,21 +326,21 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
         return;
     }
 
-    /* Different output sample rate (known from the frame metadata): switch to the overall decode time check.
+    /* Different output sample rate (known from the frame metadata): add the overall decode time check.
      * Not with stop / flush / mid-stream EOS, which restart the input frames */
     bool hasControlPoints = (mTestConfiguration.stopPts != -1) || (mTestConfiguration.flushPts != -1) ||
                             (mTestConfiguration.flushRestPts != -1) || (mTestConfiguration.eosPts != -1);
     if (!state.isOverallDecodeCheck && !hasControlPoints && state.decodedSampleRate > 0 &&
         state.decodedSampleRate != mTestConfiguration.sampleRate)
     {
-        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: checking the overall decode time",
+        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: also checking the overall decode time",
                     mDecoderId.value, mTestConfiguration.sampleRate, state.decodedSampleRate);
         state.isOverallDecodeCheck = true;
     }
     if (state.isOverallDecodeCheck)
     {
+        /* for the overall decode time check; the per-frame PTS/tail and decode time checks below still run */
         state.lastReceiveTime = frame.receiveTime;
-        return;
     }
 
     const int64_t deltaNs = mTestConfiguration.decodeTime * 1000;

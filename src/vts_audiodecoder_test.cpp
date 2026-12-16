@@ -338,9 +338,14 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
         startTime = mFinalEosSignalTime;
     }
     int64_t decodeTimeUs    = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
-    int64_t frameDurationUs = (frameBytes > 0) ? vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
-                                                    state.decodedChannels, state.decodedFormat) / 1000
-                                               : inputFrameNs / 1000;
+    /* no PCM duration (tunnelled or pass-through): use the input frame duration */
+    int64_t frameDurationNs = vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
+                                                        state.decodedChannels, state.decodedFormat);
+    if (frameDurationNs <= 0)
+    {
+        frameDurationNs = inputFrameNs;
+    }
+    int64_t frameDurationUs = frameDurationNs / 1000;
     UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld%s]: %lld (frame duration %lld)",
                 mDecoderId.value, frame.framePTS, inputIt->framePTS, isTailFrame ? ", end of stream tail" : "",
                 decodeTimeUs, frameDurationUs);

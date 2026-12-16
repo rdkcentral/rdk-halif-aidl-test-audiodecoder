@@ -154,6 +154,7 @@ private:
     Pool mAudioPool;
     sp<IAVBufferSpaceListener> mBufferListener;
     mutex mInputFrameMutex;
+    chrono::steady_clock::time_point mFinalEosSignalTime; /* final signalEOS() call, guarded by mInputFrameMutex */
     sp<IAudioDecoderController> mAudioDecoderController;
     PropertyValue mAvSourcePropertyValue;
     ifstream mInputFile;

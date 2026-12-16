@@ -313,7 +313,8 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
  * the end of the stream.
  *  - PTS: the decoder tracks and interpolates timestamps (e.g. resampling shifts them slightly), so the
  *    closest input PTS must be within decodeTime (yaml decode_time_threshold, us), not equal. Up to one
- *    frame after the last input frame is the end of stream tail and is allowed.
+ *    frame after the last input frame is the end of stream tail and is allowed (its decode time is still checked,
+ *    from the later of the final input send and the final signalEOS()).
  *  - Decode time: up to the output frame duration plus SLOW_DECODE_TOLERANCE_US.
  * When the output sample rate differs from the input, the overall decode time is also checked
  * (validatePostLoopOutput()), in addition to the per-frame PTS and decode time checks above.
@@ -357,6 +358,7 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
             inputIt = it;
         }
     }
+    bool isTailFrame = false;
     if (llabs(inputIt->framePTS - frame.framePTS) > deltaNs)
     {
         /* end of stream tail: allowed only after the final stream frame is sent, up to one frame after it */
@@ -364,22 +366,35 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
                                 (lastInputPTS == std::get<1>(mTestConfiguration.frameDetails.back()));
         if (isFinalFrameSent && frame.framePTS > lastInputPTS && frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs)
         {
+            /* exempt from the PTS match only; its decode time is still checked below */
             UT_LOG_INFO("[Audio DecoderID: %d] Out Frame [PTS: %lld] after the last Input Frame (end of stream tail)",
                         mDecoderId.value, frame.framePTS);
+            isTailFrame = true;
+        }
+        else
+        {
+            UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame PTS",
+                         mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
+            state.ptsMismatchFrames++;
             return;
         }
-        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame PTS",
-                     mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
-        state.ptsMismatchFrames++;
-        return;
     }
 
-    int64_t decodeTimeUs  = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - inputIt->sendTime).count();
+    /* Decode time from the matched input frame (for the tail: the final input frame). A resampler usually releases
+     * the tail on EOS, and the test may wait (decoderDelay) before signalEOS(), so for the tail the time starts at
+     * the later of the final input send and the final signalEOS() call */
+    chrono::steady_clock::time_point startTime = inputIt->sendTime;
+    if (isTailFrame && mFinalEosSignalTime > startTime && mFinalEosSignalTime <= frame.receiveTime)
+    {
+        startTime = mFinalEosSignalTime;
+    }
+    int64_t decodeTimeUs  = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
     int64_t frameDurationUs = (frameBytes > 0) ? vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
                                                                           state.decodedChannels, state.decodedFormat) / 1000
                                                : inputFrameNs / 1000;
-    UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld]: %lld (frame duration %lld)",
-                mDecoderId.value, frame.framePTS, inputIt->framePTS, decodeTimeUs, frameDurationUs);
+    UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld%s]: %lld (frame duration %lld)",
+                mDecoderId.value, frame.framePTS, inputIt->framePTS,
+                (startTime == inputIt->sendTime) ? "" : ", from EOS signal", decodeTimeUs, frameDurationUs);
 
     if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + SLOW_DECODE_TOLERANCE_US)
     {
@@ -778,6 +793,11 @@ void AudioDecoderTest::startDecoding()
             handleMidStreamEOS(framePTS);
     }
 
+    {
+        /* start time for the end of stream tail decode time (frameDecodeLatencyCheck()) */
+        lock_guard<mutex> lock(mInputFrameMutex);
+        mFinalEosSignalTime = chrono::steady_clock::now();
+    }
     AUDIODECODER_SIGNAL_EOS_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
     UT_ASSERT_TRUE(mControlListener->waitForEndOfStream(MAX_FRAME_WAIT_TIME));
 

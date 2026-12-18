@@ -699,12 +699,24 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                 // Every callback counts as output; a -1 handle is tunnelled output with no buffer to free.
                 int32_t outputFramesReceived = 0;
                 DecodedAudioFrame_t decodedFrame;
+                bool isPassThrough = false;
+
                 while (controlListener->getNextFrame(decodedFrame, 0, true))
                 {
                     outputFramesReceived++;
                     UT_LOG_WARNING("[Codec: %s] onFrameOutput received for invalid 1-byte input: PTS=%lld, handle=0x%llx",
                                    audiodecoder::toString(_codec).c_str(), static_cast<long long>(decodedFrame.framePTS),
                                    static_cast<unsigned long long>(decodedFrame.frameBufferHandle));
+
+                    // Latch pass-through before the invalid-handle skip so no callback is missed.
+                    if (decodedFrame.isMetaAvailable &&
+                        decodedFrame.frameType == com::rdk::hal::audiodecoder::FrameType::SOC_PROPRIETARY)
+                    {
+                        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY(pass-through) output detected. "
+                                       "Skipping decoded-frame validation.", decoderId.value);
+                        isPassThrough = true;
+                    }
+
                     if (decodedFrame.frameBufferHandle == -1)
                     {
                         continue;
@@ -737,18 +749,28 @@ UT_ADD_TEST(VTS_L2_AudioDecoder, SignalEndOfStreamLifecycle)
                 }
 
                 // The 1-byte input is not a valid frame: a compressed decoder must report an error and
-                // must not output a frame. PCM has no decode step, so it is excluded.
+                // must not output a frame. PCM has no decode step and Dolby codecs are passed through
+                // undecoded, so they are excluded.
                 if (_codec != audiodecoder::Codec::PCM)
                 {
-                    auto errorWaitEnd = chrono::steady_clock::now() + chrono::milliseconds(MAX_FINAL_STATE_WAIT_MS);
-                    while (eventListener->getErrorCount() == 0 && chrono::steady_clock::now() < errorWaitEnd)
+                    if(!isPassThrough)
                     {
-                        this_thread::sleep_for(chrono::milliseconds(10));
+                        {
+                            auto errorWaitEnd = chrono::steady_clock::now() + chrono::milliseconds(MAX_FINAL_STATE_WAIT_MS);
+                            while (eventListener->getErrorCount() == 0 && chrono::steady_clock::now() < errorWaitEnd)
+                            {
+                                this_thread::sleep_for(chrono::milliseconds(10));
+                            }
+                        }
+                        UT_ASSERT_TRUE(eventListener->getErrorCount() > 0)
+                            << "Codec " << audiodecoder::toString(_codec) << " did not report onDecodeError for invalid 1-byte input";
+
+                        UT_ASSERT_EQUAL(outputFramesReceived, 0)
+                            << "Codec " << audiodecoder::toString(_codec) << " output a frame for invalid 1-byte input";
+                    } else {
+                            UT_ASSERT_TRUE(outputFramesReceived > 0)
+                                << "Codec " << audiodecoder::toString(_codec) << " did not output a frame for invalid 1-byte input";
                     }
-                    UT_ASSERT_EQUAL(outputFramesReceived, 0)
-                        << "Codec " << audiodecoder::toString(_codec) << " output a frame for invalid 1-byte input";
-                    UT_ASSERT_TRUE(eventListener->getErrorCount() > 0)
-                        << "Codec " << audiodecoder::toString(_codec) << " did not report onDecodeError for invalid 1-byte input";
                 }
 
                 AVBUFFER_DESTROY_POOL_SUCCESS(avBufferManager, audioPool);

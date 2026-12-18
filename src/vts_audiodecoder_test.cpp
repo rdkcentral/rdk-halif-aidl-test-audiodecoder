@@ -68,6 +68,7 @@
 
 #define PTS_DELTA_NS        10    /* ns — acceptable tolerance for PTS spacing between decoded frames */
 #define MAX_FRAME_WAIT_TIME 500  /* ms — timeout for decoded frame output (must survive flush gaps) */
+#define LATE_FRAME_WAIT_TIME 100  /* ms — teardown drain: no frame for this long means no callback is in flight */
 #define SLOW_DECODE_TOLERANCE_US 50000  /* us — extra decode time allowed over the output frame duration (device scheduling jitter) */
 #define MAX_RETRY_COUNT 5        /* Maximum number of retries for waiting frames */
 
@@ -700,7 +701,9 @@ void AudioDecoderTest::cleanupAudioDecoder(bool assertOnLeftover)
 {
     DecodedAudioFrame_t decodedFrame;
     int32_t freedFrameCount = 0;
-    while (mControlListener->getNextFrame(decodedFrame, assertOnLeftover ? 2000 : 0, true))
+    /* teardown: a oneway onFrameOutput() sent before stop() may still be in flight, so drain until
+     * LATE_FRAME_WAIT_TIME passes without a frame instead of returning at once */
+    while (mControlListener->getNextFrame(decodedFrame, assertOnLeftover ? 2000 : LATE_FRAME_WAIT_TIME, true))
     {
         if (decodedFrame.frameBufferHandle != -1)
         {

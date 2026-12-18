@@ -430,12 +430,13 @@ void AudioDecoderTest::checkFrameMetadata(const DecodedAudioFrame_t& frame, Fram
         state.discontinuityFramesReceived++;
     }
 
-    if (mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0)
+    /* Trim is applied exactly once (InputBufferMetadata.trimStartNs): either the decoder trims the frame and sets
+     * both output trims to 0, or it passes the sent trims through for the AudioSink. An output frame carrying the
+     * sent trims means passed through; otherwise the decoder applied it. */
+    if ((mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0) &&
+        fm.trimStartNs == mTestConfiguration.trimStartNs && fm.trimEndNs == mTestConfiguration.trimEndNs)
     {
-        if(fm.trimStartNs == 0 && fm.trimEndNs == 0)
-        {
-            mTrimAppliedbyDecoder = true;
-        }
+        mTrimPassedThrough = true;
     }
 
     if (state.decodedSampleRate == 0 && fm.metadata.has_value() && fm.metadata->sampleRate > 0)
@@ -488,8 +489,10 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
         int64_t expectedSamples     = vts_audio_expectedSamples(mTestConfiguration.duration, state.decodedSampleRate);
         int64_t totalDecodedSamples = vts_audio_totalSamples(state.accumulatedSize, state.decodedChannels, state.decodedFormat);
         int64_t trimRemovedSamples = 0;
+        const bool trimAppliedByDecoder = (mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0) &&
+                                          !mTrimPassedThrough;
 
-        if (mTrimAppliedbyDecoder)
+        if (trimAppliedByDecoder)
         {
             trimRemovedSamples = vts_audio_expectedSamples(mTestConfiguration.trimRemoved, state.decodedSampleRate);
             expectedSamples -= trimRemovedSamples;
@@ -504,7 +507,7 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
         }
         else
         {
-            if(mTrimAppliedbyDecoder)
+            if (trimAppliedByDecoder)
             {
                 // Allow a margin of 10 samples for trimming inaccuracies
                 UT_ASSERT_FALSE((totalDecodedSamples <= expectedSamples - 10) || (totalDecodedSamples >= expectedSamples + 10));

@@ -161,7 +161,7 @@ private:
     int32_t mDecodeQueueFullCount = 0;
     bool    mDecoderSetup = false;
     OperationalMode mOperationMode;
-    bool mTrimAppliedbyDecoder = false;
+    bool mTrimPassedThrough = false;   /* an output frame carried the sent trims: the AudioSink applies them */
 
     struct FrameValidationState
     {

@@ -310,22 +310,25 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     int64_t lastInputPTS = mInputFrame.back().framePTS;
     int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
 
-    /* PTS: decoder may interpolate the PTS (e.g. resampling), so the closest input PTS must be within deltaNs */
-    auto inputIt = min_element(mInputFrame.begin(), mInputFrame.end(),
-        [&frame](const InputAudioFrame_t& a, const InputAudioFrame_t& b) {
-            return llabs(a.framePTS - frame.framePTS) < llabs(b.framePTS - frame.framePTS);
-        });
-
-    /* End of stream tail: one extra frame after the final input frame is allowed */
-    bool isPTSMatch       = llabs(inputIt->framePTS - frame.framePTS) <= deltaNs;
+    /* PTS: decoder may split or resample the output (e.g. 8 kHz AAC to 48 kHz PCM), so the output PTS must fall
+     * inside a submitted input frame's interval: from its PTS to the next input PTS, within deltaNs.
+     * The latest submitted input frame (searched from the back) at or before the output PTS owns the output. */
+    auto inputIt = find_if(mInputFrame.rbegin(), mInputFrame.rend(),
+        [&frame, deltaNs](const InputAudioFrame_t& input) { return input.framePTS <= frame.framePTS + deltaNs; });
+    bool isPTSMatch = false;
+    if (inputIt != mInputFrame.rend())
+    {
+        /* last input frame (also the end of stream tail): its interval ends one input frame duration later */
+        int64_t nextInputPTS = (inputIt != mInputFrame.rbegin()) ? prev(inputIt)->framePTS : lastInputPTS + inputFrameNs;
+        isPTSMatch = frame.framePTS <= nextInputPTS + deltaNs;
+    }
     bool isFinalFrameSent = !mTestConfiguration.frameDetails.empty() &&
                             (lastInputPTS == get<1>(mTestConfiguration.frameDetails.back()));
-    bool isTailFrame      = !isPTSMatch && isFinalFrameSent && (frame.framePTS > lastInputPTS) &&
-                            (frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs);
+    bool isTailFrame      = isPTSMatch && isFinalFrameSent && (frame.framePTS > lastInputPTS);
 
-    if (!isPTSMatch && !isTailFrame)
+    if (!isPTSMatch)
     {
-        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame PTS",
+        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame interval",
                      mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
         state.ptsMismatchFrames++;
         return;
@@ -502,7 +505,7 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
         }
     }
 
-    int32_t totalReceivedErrors = mEventListener->getErrorCount();
+    int32_t onDecodeErrorCount = mEventListener->getErrorCount();
 
     /* expectedFrames: passthrough counts all frames; non-passthrough subtracts error frames */
     int32_t expectedFrames = state.isPassThrough ? mTestConfiguration.numOfFrames
@@ -555,8 +558,18 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
         return;
     }
 
-    /* Callback count: onDecodeError() callbacks vs error frames pushed from the yaml */
-    UT_ASSERT_EQUAL(totalReceivedErrors, state.errorFramesPushed);
+    /* Callback count: the spec does not require one onDecodeError() per corrupt frame (a decoder may report one
+     * error for several frames, or more after a sync loss), so at least one is expected only when errors are pushed */
+    UT_LOG_INFO("[Audio DecoderID: %d] onDecodeError callbacks=%d errorFramesPushed=%d",
+                mDecoderId.value, onDecodeErrorCount, state.errorFramesPushed);
+    if (state.errorFramesPushed > 0)
+    {
+        UT_ASSERT_TRUE(onDecodeErrorCount > 0);
+    }
+    else
+    {
+        UT_ASSERT_EQUAL(onDecodeErrorCount, 0);
+    }
 
     /* HAL metrics: METRIC_DECODE_ERRORS / METRIC_FRAMES_DROPPED (-1 = not supported, skipped) */
 

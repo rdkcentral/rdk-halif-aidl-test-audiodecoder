@@ -134,8 +134,9 @@ public:
 
     ~AudioDecoderTest();
 
-    void run(bool validateMetrics);
-    void runForOutputMode(bool validateMetrics);
+    void run(bool validateOutput);
+    void closeDecoderSession();
+    void runForOutputMode(bool validateOutput);
 
     void getDecoderMetrics(int32_t &framesDecoded, int32_t &decodeErrors, int32_t &framesDropped);
 
@@ -153,13 +154,14 @@ private:
     Pool mAudioPool;
     sp<IAVBufferSpaceListener> mBufferListener;
     mutex mInputFrameMutex;
+    chrono::steady_clock::time_point mFinalEosSignalTime; /* final signalEOS() call, guarded by mInputFrameMutex */
     sp<IAudioDecoderController> mAudioDecoderController;
     PropertyValue mAvSourcePropertyValue;
     ifstream mInputFile;
     int32_t mDecodeQueueFullCount = 0;
     bool    mDecoderSetup = false;
     OperationalMode mOperationMode;
-    bool mTrimAppliedbyDecoder = false;
+    bool mTrimPassedThrough = false;   /* an output frame carried the sent trims: the AudioSink applies them */
 
     struct FrameValidationState
     {
@@ -175,12 +177,15 @@ private:
         audiodecoder::PCMFormat decodedFormat{};
         int32_t  errorFramesPushed           = 0;
         bool     validatePTS                 = false;
+        int32_t  ptsMismatchFrames           = 0;   /* output PTS neither an input PTS nor the previous output end */
+        int64_t  nextOutputPTS               = -1;  /* previous valid output end (PTS + duration), -1 = none */
+        int32_t  slowDecodeFrames            = 0;   /* decode time above output frame duration + SLOW_DECODE_TOLERANCE_US */
+        chrono::steady_clock::time_point lastReceiveTime; /* last decoded frame received */
     };
 
     void setupAudioDecoder();
     void startDecoding();
-    void teardownDecoder();
-    void cleanupAudioDecoder();
+    void cleanupAudioDecoder(bool assertOnLeftover);
     void validateDecodedFrame();
 
     bool prepareInputBuffer(int32_t frameSize, int64_t& audioBufferHandle);
@@ -191,10 +196,10 @@ private:
     void handleMidStreamEOS(int64_t framePTS);
 
     bool checkPassThrough   (const DecodedAudioFrame_t& frame);
-    void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame);
+    void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkPTSSpacing    (const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkFrameMetadata (const DecodedAudioFrame_t& frame, FrameValidationState& state);
-    void validatePostLoopMetrics(const FrameValidationState& state);
+    void validatePostLoopOutput(const FrameValidationState& state);
 };
 
 #endif //__VTS_AUDIODECODER_TEST_H__

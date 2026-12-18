@@ -91,7 +91,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 ####### AC3 48kHz 2ch — 50 frames @ 32000000 ns/frame #######
           - Name: tones_48k_2_192_long_ac3
@@ -149,7 +149,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 ####### OPUS 48kHz 2ch — 50 frames @ 20000000 ns/frame #######
           - Name: vts_opus_48k_2ch_64k_long_opus
@@ -207,7 +207,7 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5
 ####### EAC3 48kHz 2ch — 50 frames @ 32000000 ns/frame #######
           - Name: vts_eac3_48k_2ch_128k_long_eac3
@@ -265,5 +265,5 @@ audiodecoder:
             trim:
               - 0
               - 0
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
             rms_diff_threshold: 0.5

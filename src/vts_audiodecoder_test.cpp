@@ -471,19 +471,19 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         }
     }
 
-    /* SOC_PROPRIETARY pass-through: no further checks needed */
-    if (state.isPassThrough)
-    {
-        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY pass-through: no further checks needed", mDecoderId.value);
-        return;
-    }
-
     /* Discontinuity/flush validation: at least one but not all frames should carry
      * the discontinuity flag when a discontinuity or flush point is configured */
     if ((mTestConfiguration.discontinuityPts != -1) || (mTestConfiguration.flushPts != -1))
     {
         UT_ASSERT_TRUE((state.discontinuityFramesReceived > 0 && state.discontinuityFramesReceived < expectedFrames));
         //TODO: why is state.discontinuityFramesReceived < expectedFrames, it shoould be ideally equal to 1
+    }
+
+    /* SOC_PROPRIETARY pass-through: no further checks needed */
+    if (state.isPassThrough)
+    {
+        UT_LOG_WARNING("[Audio DecoderID: %d] SOC_PROPRIETARY pass-through: no further checks needed", mDecoderId.value);
+        return;
     }
 
     /* Error count validation */

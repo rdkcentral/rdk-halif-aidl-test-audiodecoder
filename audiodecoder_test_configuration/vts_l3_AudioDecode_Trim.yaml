@@ -52,9 +52,9 @@ audiodecoder:
             trim_removed: 11333333
             trim:
               - 10000000
-              - 20000000
+              - 1333333
             rms_diff_threshold: 0.5
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
           - Name: tones_48k_2_192_ac3
             PTS:
               - 0
@@ -71,6 +71,6 @@ audiodecoder:
             trim_removed: 22000000
             trim:
               - 10000000
-              - 20000000
+              - 12000000
             rms_diff_threshold: 0.5
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000

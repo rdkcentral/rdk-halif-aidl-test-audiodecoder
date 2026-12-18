@@ -52,7 +52,7 @@ audiodecoder:
               - 0
               - 0
             rms_diff_threshold: 0.5
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000
           - Name: tones_48k_2_192_ac3
             PTS:
               - 0
@@ -69,4 +69,4 @@ audiodecoder:
               - 0
               - 0
             rms_diff_threshold: 0.5
-            decode_time_threshold: 100000
+            decode_time_threshold: 10000

@@ -368,7 +368,7 @@ bool AudioDecoderEventListener::getNextError(ErrorDetails_t &errorDetails)
     );
 
     if (!gotError) {
-        UT_LOG_ERROR("Error event not received after %d msec", MAX_WAIT_TIME);
+        UT_LOG_ERROR("[Audio DecoderID: %d] onDecodeError callback not received after %d msec", mDecoderID, MAX_WAIT_TIME);
         return false;
     }
 

@@ -68,6 +68,8 @@
 
 #define PTS_DELTA_NS        10    /* ns — acceptable tolerance for PTS spacing between decoded frames */
 #define MAX_FRAME_WAIT_TIME 500  /* ms — timeout for decoded frame output (must survive flush gaps) */
+#define LATE_FRAME_WAIT_TIME 100  /* ms — teardown drain: no frame for this long means no callback is in flight */
+#define SLOW_DECODE_TOLERANCE_US 50000  /* us — extra decode time allowed over the output frame duration (device scheduling jitter) */
 #define MAX_RETRY_COUNT 5        /* Maximum number of retries for waiting frames */
 
 class AVBufferSpaceListener : public BnAVBufferSpaceListener
@@ -103,6 +105,8 @@ AudioDecoderTest::AudioDecoderTest(IAudioDecoder::Id decoderId, sp<IAudioDecoder
 
 AudioDecoderTest::~AudioDecoderTest()
 {
+    /* Safety net: close the session if the caller did not (no-op when already closed) */
+    closeDecoderSession();
     UT_LOG_INFO("AudioDecoderTest destroyed");
 }
 
@@ -294,26 +298,76 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
     AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 }
 
-void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame)
+/* Output PTS (audio_decoder.md, Presentation Time for Audio Frames): onFrameOutput() uses the input
+ * nsPresentationTime. The decoder may interpolate the PTS of extra output (a split or resampled frame), and it
+ * restarts from the input PTS after signalDiscontinuity(). So an output frame is valid when it is either:
+ *   - an anchor:       within deltaNs of its input PTS, or
+ *   - interpolated:    within deltaNs of the previous valid output's end (PTS + duration), inside its input.
+ * Its input is the latest submitted input at or before the output PTS; the decode time is measured from it.
+ * Counts PTS mismatch and slow decode frames; validatePostLoopOutput() checks the counts at the end of the stream */
+void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
     lock_guard<mutex> lock(mInputFrameMutex);
-    auto inputIt = find_if(mInputFrame.begin(), mInputFrame.end(),
-        [&frame](const InputAudioFrame_t& f) {
-            return f.framePTS == frame.framePTS;
-        });
-    if (inputIt == mInputFrame.end())
+    if (mInputFrame.empty())
     {
-        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] does not match any submitted Input Frame PTS",
-                        mDecoderId.value, frame.framePTS);
-        UT_ASSERT_TRUE(false);
+        return;
     }
-    else
+
+    const int64_t deltaNs      = mTestConfiguration.decodeTime * 1000;
+    const int64_t lastInputPTS = mInputFrame.back().framePTS;
+    const int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
+
+    /* no PCM duration (tunnelled or pass-through): use the input frame duration */
+    int64_t frameDurationNs = vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
+                                                        state.decodedChannels, state.decodedFormat);
+    if (frameDurationNs <= 0)
     {
-        auto duration = chrono::duration_cast<chrono::microseconds>(
-            frame.receiveTime - inputIt->sendTime);
-        UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld]: %lld",
-                    mDecoderId.value, frame.framePTS, duration.count());
-        UT_ASSERT_TRUE(duration.count() <= mTestConfiguration.decodeTime);
+        frameDurationNs = inputFrameNs;
+    }
+
+    auto inputIt = find_if(mInputFrame.rbegin(), mInputFrame.rend(),
+        [&frame, deltaNs](const InputAudioFrame_t& input) { return input.framePTS <= frame.framePTS + deltaNs; });
+    const bool isNewTimeline = frame.isMetaAvailable && frame.frameMetadata && frame.frameMetadata->discontinuity;
+    bool isAnchor       = false;
+    bool isInterpolated = false;
+    if (inputIt != mInputFrame.rend())
+    {
+        isAnchor = llabs(frame.framePTS - inputIt->framePTS) <= deltaNs;
+        /* an earlier input ends where the next one starts (the search guarantees it); the newest one input frame
+         * later (no limit while only one input is known) */
+        const bool isInsideInput = (inputIt != mInputFrame.rbegin()) || (inputFrameNs == 0) ||
+                                   (frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs);
+        isInterpolated = !isAnchor && !isNewTimeline && isInsideInput && (state.nextOutputPTS >= 0) &&
+                         (llabs(frame.framePTS - state.nextOutputPTS) <= deltaNs);
+    }
+
+    if (!isAnchor && !isInterpolated)
+    {
+        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] is not within %lld us of an Input Frame PTS or of the previous output end [%lld]",
+                     mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime, state.nextOutputPTS);
+        state.ptsMismatchFrames++;
+        state.nextOutputPTS = -1;   /* timeline broken: the next output must anchor to an input PTS */
+        return;
+    }
+    state.nextOutputPTS = frame.framePTS + frameDurationNs;
+
+    /* Decode time: the end of stream tail is released on EOS, so its time starts from the final signalEOS() */
+    const bool isTailFrame = !mTestConfiguration.frameDetails.empty() &&
+                             (lastInputPTS == get<1>(mTestConfiguration.frameDetails.back())) && (frame.framePTS > lastInputPTS);
+    auto startTime = inputIt->sendTime;
+    if (isTailFrame && mFinalEosSignalTime > startTime && mFinalEosSignalTime <= frame.receiveTime)
+    {
+        startTime = mFinalEosSignalTime;
+    }
+    const int64_t decodeTimeUs    = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
+    const int64_t frameDurationUs = frameDurationNs / 1000;
+    UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld%s]: %lld (frame duration %lld)",
+                mDecoderId.value, frame.framePTS, inputIt->framePTS, isTailFrame ? ", end of stream tail" : "",
+                decodeTimeUs, frameDurationUs);
+
+    if (frameDurationUs > 0 && decodeTimeUs > frameDurationUs + SLOW_DECODE_TOLERANCE_US)
+    {
+        state.slowDecodeFrames++;
     }
 }
 
@@ -377,12 +431,13 @@ void AudioDecoderTest::checkFrameMetadata(const DecodedAudioFrame_t& frame, Fram
         state.discontinuityFramesReceived++;
     }
 
-    if (mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0)
+    /* Trim is applied exactly once (InputBufferMetadata.trimStartNs): either the decoder trims the frame and sets
+     * both output trims to 0, or it passes the sent trims through for the AudioSink. An output frame carrying the
+     * sent trims means passed through; otherwise the decoder applied it. */
+    if ((mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0) &&
+        fm.trimStartNs == mTestConfiguration.trimStartNs && fm.trimEndNs == mTestConfiguration.trimEndNs)
     {
-        if(fm.trimStartNs == 0 && fm.trimEndNs == 0)
-        {
-            mTrimAppliedbyDecoder = true;
-        }
+        mTrimPassedThrough = true;
     }
 
     if (state.decodedSampleRate == 0 && fm.metadata.has_value() && fm.metadata->sampleRate > 0)
@@ -396,8 +451,36 @@ void AudioDecoderTest::checkFrameMetadata(const DecodedAudioFrame_t& frame, Fram
     }
 }
 
-void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state)
+void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
 {
+    UT_LOG_INFO("[Audio DecoderID: %d] Decode latency: PTS mismatch frames=%d slow decode frames=%d",
+                mDecoderId.value, state.ptsMismatchFrames, state.slowDecodeFrames);
+    UT_ASSERT_EQUAL(state.ptsMismatchFrames, 0);
+    UT_ASSERT_EQUAL(state.slowDecodeFrames, 0);
+
+    /* Overall decode time (only when the decoder resamples without stop / flush / mid-stream EOS):
+     * first input sent to last output received must be within stream duration + input send time */
+    bool hasControlPoints = (mTestConfiguration.stopPts != -1) || (mTestConfiguration.flushPts != -1) ||
+                            (mTestConfiguration.flushRestPts != -1) || (mTestConfiguration.eosPts != -1);
+    if (!hasControlPoints && state.decodedSampleRate > 0 && state.decodedSampleRate != mTestConfiguration.sampleRate)
+    {
+        const auto& frames = mTestConfiguration.frameDetails;
+        int64_t streamDurationUs = mTestConfiguration.duration / 1000;
+        if (streamDurationUs <= 0 && frames.size() > 1)
+        {
+            int64_t lastPTS  = get<1>(frames.back());
+            streamDurationUs = (lastPTS - get<1>(frames.front()) + lastPTS - get<1>(frames[frames.size() - 2])) / 1000;
+        }
+
+        lock_guard<mutex> lock(mInputFrameMutex);
+        int64_t inputSendUs   = chrono::duration_cast<chrono::microseconds>(mInputFrame.back().sendTime - mInputFrame.front().sendTime).count();
+        int64_t totalDecodeUs = chrono::duration_cast<chrono::microseconds>(state.lastReceiveTime - mInputFrame.front().sendTime).count();
+        UT_LOG_INFO("[Audio DecoderID: %d] Input sample rate %d, output sample rate %d: Overall decode time in micro second: %lld (allowed %lld + %lld)",
+                    mDecoderId.value, mTestConfiguration.sampleRate, state.decodedSampleRate,
+                    (long long)totalDecodeUs, (long long)streamDurationUs, (long long)inputSendUs);
+        UT_ASSERT_TRUE(totalDecodeUs <= streamDurationUs + inputSendUs);
+    }
+
     UT_LOG_INFO("[Audio DecoderID: %d] duration=%lld decodedSampleRate=%d decodedChannels=%d",
                     mDecoderId.value, (long long)mTestConfiguration.duration, state.decodedSampleRate, state.decodedChannels);
 
@@ -407,14 +490,16 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         int64_t expectedSamples     = vts_audio_expectedSamples(mTestConfiguration.duration, state.decodedSampleRate);
         int64_t totalDecodedSamples = vts_audio_totalSamples(state.accumulatedSize, state.decodedChannels, state.decodedFormat);
         int64_t trimRemovedSamples = 0;
+        const bool trimAppliedByDecoder = (mTestConfiguration.trimStartNs > 0 || mTestConfiguration.trimEndNs > 0) &&
+                                          !mTrimPassedThrough;
 
-        if (mTrimAppliedbyDecoder)
+        if (trimAppliedByDecoder)
         {
             trimRemovedSamples = vts_audio_expectedSamples(mTestConfiguration.trimRemoved, state.decodedSampleRate);
             expectedSamples -= trimRemovedSamples;
         }
 
-        UT_LOG_INFO("[Audio DecoderID: %d] Resampling validation: totalDecodedSamples=%lld expectedSamples=%lld (-trimed: %lld) decodeErrors=%d",
+        UT_LOG_INFO("[Audio DecoderID: %d] Resampling validation: totalDecodedSamples=%lld expectedSamples=%lld (-trimed: %lld) errorFramesPushed=%d",
                     mDecoderId.value, (long long)totalDecodedSamples, (long long)expectedSamples, (long long)trimRemovedSamples, state.errorFramesPushed);
 
         if (state.errorFramesPushed > 0)
@@ -423,7 +508,7 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         }
         else
         {
-            if(mTrimAppliedbyDecoder)
+            if (trimAppliedByDecoder)
             {
                 // Allow a margin of 10 samples for trimming inaccuracies
                 UT_ASSERT_FALSE((totalDecodedSamples <= expectedSamples - 10) || (totalDecodedSamples >= expectedSamples + 10));
@@ -435,11 +520,13 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         }
     }
 
-    int32_t totalReceivedErrors = mEventListener->getErrorCount();
+    int32_t onDecodeErrorCount = mEventListener->getErrorCount();
 
     /* expectedFrames: passthrough counts all frames; non-passthrough subtracts error frames */
     int32_t expectedFrames = state.isPassThrough ? mTestConfiguration.numOfFrames
                                                  : mTestConfiguration.numOfFrames - state.errorFramesPushed;
+
+    /* ---- HAL metrics (METRIC_* read via getProperty()) and callback counts (onDecodeError) ---- */
 
     /* Frame count: METRIC_FRAMES_DECODED compared against yaml num_of_frames is the authoritative
      * check. Applies to all codec types including SOC_PROPRIETARY pass-through.
@@ -450,8 +537,8 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
 
     getDecoderMetrics(metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
 
-    UT_LOG_DEBUG("Final Decoder Metrics: Codec: %d, Frames Decoded=%d, Decode Errors=%d, Frames Dropped=%d",
-        mTestConfiguration.codec, metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
+    UT_LOG_DEBUG("[Audio DecoderID: %d] Final Decoder Metrics: Codec: %d, METRIC_FRAMES_DECODED=%d, METRIC_DECODE_ERRORS=%d, METRIC_FRAMES_DROPPED=%d",
+        mDecoderId.value, mTestConfiguration.codec, metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
 
     int32_t metricsExpectedDecoded = expectedFrames;
     int32_t metricsExpectedErrors  = state.errorFramesPushed;
@@ -486,8 +573,20 @@ void AudioDecoderTest::validatePostLoopMetrics(const FrameValidationState& state
         return;
     }
 
-    /* Error count validation */
-    UT_ASSERT_EQUAL(totalReceivedErrors, state.errorFramesPushed);
+    /* Callback count: the spec does not require one onDecodeError() per corrupt frame (a decoder may report one
+     * error for several frames, or more after a sync loss), so at least one is expected only when errors are pushed */
+    UT_LOG_INFO("[Audio DecoderID: %d] onDecodeError callbacks=%d errorFramesPushed=%d",
+                mDecoderId.value, onDecodeErrorCount, state.errorFramesPushed);
+    if (state.errorFramesPushed > 0)
+    {
+        UT_ASSERT_TRUE(onDecodeErrorCount > 0);
+    }
+    else
+    {
+        UT_ASSERT_EQUAL(onDecodeErrorCount, 0);
+    }
+
+    /* HAL metrics: METRIC_DECODE_ERRORS / METRIC_FRAMES_DROPPED (-1 = not supported, skipped) */
 
     if ((mTestConfiguration.flushPts == -1) && (mTestConfiguration.flushRestPts == -1))
     {
@@ -561,45 +660,77 @@ void AudioDecoderTest::setupAudioDecoder()
 
     /* Create audio buffer pool */
     mBufferListener = new AVBufferSpaceListener();
+    /* handle stays -1 if creation fails, so teardown does not destroy a pool that was never created */
+    mAudioPool.handle = -1;
     AVBUFFER_CREATE_AUDIOPOOL_SUCCESS(mAVBufferManager, mSecureDecode, mDecoderId, mBufferListener, mAudioPool);
 
     return;
 }
 
-void AudioDecoderTest::teardownDecoder()
+/* Stops and closes the decoder and destroys the pool, once the whole pipeline (decoder and sink) has completed */
+void AudioDecoderTest::closeDecoderSession()
 {
+    /* Already closed */
+    if (mAudioDecoderController == nullptr)
+    {
+        return;
+    }
+
     /* Stop the decoder */
     AUDIODECODER_STOP_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 
     /* Close the decoder */
     AUDIODECODER_CLOSE_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 
+    /* The decoder is stopped, so no new frame can arrive: free what nobody consumed, as destroyPool() fails with outstanding buffers */
+    cleanupAudioDecoder(false);
+
     /* Destroy audio buffer pool and delete buffer listener */
-    AVBUFFER_DESTROY_POOL_SUCCESS(mAVBufferManager, mAudioPool);
+    if (mAudioPool.handle >= 0)
+    {
+        AVBUFFER_DESTROY_POOL_SUCCESS(mAVBufferManager, mAudioPool);
+        mAudioPool.handle = -1;
+    }
     mBufferListener = nullptr;
+    mAudioDecoderController = nullptr;
 }
 
-void AudioDecoderTest::cleanupAudioDecoder()
+/* Frees decoded frames still queued, as destroyPool() fails with outstanding buffers.
+ * assertOnLeftover: true after validation (leftover is a failure), false at teardown (only a warning) */
+void AudioDecoderTest::cleanupAudioDecoder(bool assertOnLeftover)
 {
     DecodedAudioFrame_t decodedFrame;
-    while (mControlListener->getNextFrame(decodedFrame, 2000, true))
+    int32_t freedFrameCount = 0;
+    /* teardown: a oneway onFrameOutput() sent before stop() may still be in flight, so drain until
+     * LATE_FRAME_WAIT_TIME passes without a frame instead of returning at once */
+    while (mControlListener->getNextFrame(decodedFrame, assertOnLeftover ? 2000 : LATE_FRAME_WAIT_TIME, true))
     {
-        if(decodedFrame.frameBufferHandle != -1)
+        if (decodedFrame.frameBufferHandle != -1)
         {
-            bool isBufferValid;
+            if (assertOnLeftover)
+            {
+                UT_LOG_ERROR("[Audio DecoderID: %d] Frames received after the audio decoder has been stopped", mDecoderId.value);
+                UT_ASSERT_TRUE(false);
+            }
 
-            UT_LOG_ERROR("[Audio DecoderID: %d] Frames received after the audio decoder has been stopped", mDecoderId.value);
-            UT_ASSERT_TRUE(false);
-
+            bool isBufferValid = false;
             AVBUFFER_ISVALID_SUCCESS(mAVBufferManager, decodedFrame.frameBufferHandle, isBufferValid);
-
             if (isBufferValid)
             {
                 AVBUFFER_FREE_SUCCESS(mAVBufferManager, decodedFrame.frameBufferHandle);
+                freedFrameCount++;
             }
         }
     }
-    mControlListener->resetEndOfStream();
+    if (!assertOnLeftover && freedFrameCount > 0)
+    {
+        UT_LOG_WARNING("[Audio DecoderID: %d] Freed %d decoded frame(s) that were not consumed",
+                       mDecoderId.value, freedFrameCount);
+    }
+    if (assertOnLeftover)
+    {
+        mControlListener->resetEndOfStream();
+    }
 }
 
 void AudioDecoderTest::startDecoding()
@@ -635,6 +766,11 @@ void AudioDecoderTest::startDecoding()
             handleMidStreamEOS(framePTS);
     }
 
+    {
+        /* start time for the end of stream tail decode time (frameDecodeLatencyCheck()) */
+        lock_guard<mutex> lock(mInputFrameMutex);
+        mFinalEosSignalTime = chrono::steady_clock::now();
+    }
     AUDIODECODER_SIGNAL_EOS_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
     UT_ASSERT_TRUE(mControlListener->waitForEndOfStream(MAX_FRAME_WAIT_TIME));
 
@@ -699,10 +835,8 @@ void AudioDecoderTest::validateDecodedFrame()
             continue;
         }
 
-        /* check frame decode latency for the current decoded frame */
-        frameDecodeLatencyCheck(decodedFrame);
-
         /* validate buffer only if it is valid */
+        int64_t frameBytes = 0;
         if (decodedFrame.frameBufferHandle != -1)
         {
             state.framesDecoded++;
@@ -711,7 +845,7 @@ void AudioDecoderTest::validateDecodedFrame()
              ensure operation mode is NON_TUNNELLED when buffer is valid */
             UT_ASSERT_EQUAL(mOperationMode, OperationalMode::NON_TUNNELLED);
 
-            int64_t frameBytes = mAVbufferHelper->getAllocationSize(decodedFrame.frameBufferHandle);
+            frameBytes = mAVbufferHelper->getAllocationSize(decodedFrame.frameBufferHandle);
 
             if (mTestConfiguration.duration > 0)
             {
@@ -746,13 +880,17 @@ void AudioDecoderTest::validateDecodedFrame()
         {
             checkFrameMetadata(decodedFrame, state);
         }
-    }
-    validatePostLoopMetrics(state);
 
-    cleanupAudioDecoder();
+        /* check frame decode latency for the current decoded frame */
+        state.lastReceiveTime = decodedFrame.receiveTime;
+        frameDecodeLatencyCheck(decodedFrame, frameBytes, state);
+    }
+    validatePostLoopOutput(state);
+
+    cleanupAudioDecoder(true);
 }
 
-void AudioDecoderTest::run(bool validateMetrics)
+void AudioDecoderTest::run(bool validateOutput)
 {
     setupAudioDecoder();
     if (!mDecoderSetup)
@@ -765,7 +903,7 @@ void AudioDecoderTest::run(bool validateMetrics)
 
     thread validateThread;
 
-    if (validateMetrics && !mIsSinkAttached)
+    if (validateOutput && !mIsSinkAttached)
         validateThread = thread(&AudioDecoderTest::validateDecodedFrame, this);
 
     startDecoding();
@@ -799,7 +937,12 @@ void AudioDecoderTest::run(bool validateMetrics)
     /* Reset decodebufferavailable events */
     mControlListener->resetDecodeBufferAvailable();
 
-    teardownDecoder();
+    /* With a sink attached the decoder keeps running until the sink has consumed every frame;
+       the caller closes the session after the pipeline completes (same as the video decoder test) */
+    if (!mIsSinkAttached)
+    {
+        closeDecoderSession();
+    }
 }
 
 /** @} */ // End of AUDIO_DECODER_HALTEST_HEADER

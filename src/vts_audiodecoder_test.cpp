@@ -297,7 +297,13 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
     AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 }
 
-/* Counts PTS mismatch and slow decode frames; validatePostLoopOutput() checks the counts at the end of the stream */
+/* Output PTS (audio_decoder.md, Presentation Time for Audio Frames): onFrameOutput() uses the input
+ * nsPresentationTime. The decoder may interpolate the PTS of extra output (a split or resampled frame), and it
+ * restarts from the input PTS after signalDiscontinuity(). So an output frame is valid when it is either:
+ *   - an anchor:       within deltaNs of its input PTS, or
+ *   - interpolated:    within deltaNs of the previous valid output's end (PTS + duration), inside its input.
+ * Its input is the latest submitted input at or before the output PTS; the decode time is measured from it.
+ * Counts PTS mismatch and slow decode frames; validatePostLoopOutput() checks the counts at the end of the stream */
 void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state)
 {
     lock_guard<mutex> lock(mInputFrameMutex);
@@ -306,41 +312,10 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
         return;
     }
 
-    int64_t deltaNs      = mTestConfiguration.decodeTime * 1000;
-    int64_t lastInputPTS = mInputFrame.back().framePTS;
-    int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
+    const int64_t deltaNs      = mTestConfiguration.decodeTime * 1000;
+    const int64_t lastInputPTS = mInputFrame.back().framePTS;
+    const int64_t inputFrameNs = (mInputFrame.size() > 1) ? (lastInputPTS - mInputFrame[mInputFrame.size() - 2].framePTS) : 0;
 
-    /* PTS: decoder may split or resample the output (e.g. 8 kHz AAC to 48 kHz PCM), so the output PTS must fall
-     * inside a submitted input frame's interval: from its PTS to the next input PTS, within deltaNs.
-     * The latest submitted input frame (searched from the back) at or before the output PTS owns the output. */
-    auto inputIt = find_if(mInputFrame.rbegin(), mInputFrame.rend(),
-        [&frame, deltaNs](const InputAudioFrame_t& input) { return input.framePTS <= frame.framePTS + deltaNs; });
-    bool isPTSMatch = false;
-    if (inputIt != mInputFrame.rend())
-    {
-        /* last input frame (also the end of stream tail): its interval ends one input frame duration later */
-        int64_t nextInputPTS = (inputIt != mInputFrame.rbegin()) ? prev(inputIt)->framePTS : lastInputPTS + inputFrameNs;
-        isPTSMatch = frame.framePTS <= nextInputPTS + deltaNs;
-    }
-    bool isFinalFrameSent = !mTestConfiguration.frameDetails.empty() &&
-                            (lastInputPTS == get<1>(mTestConfiguration.frameDetails.back()));
-    bool isTailFrame      = isPTSMatch && isFinalFrameSent && (frame.framePTS > lastInputPTS);
-
-    if (!isPTSMatch)
-    {
-        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] not within %lld us of any submitted Input Frame interval",
-                     mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime);
-        state.ptsMismatchFrames++;
-        return;
-    }
-
-    /* Decode time: tail frame is released on EOS, so its time starts from the final signalEOS() */
-    auto startTime = inputIt->sendTime;
-    if (isTailFrame && mFinalEosSignalTime > startTime && mFinalEosSignalTime <= frame.receiveTime)
-    {
-        startTime = mFinalEosSignalTime;
-    }
-    int64_t decodeTimeUs    = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
     /* no PCM duration (tunnelled or pass-through): use the input frame duration */
     int64_t frameDurationNs = vts_audio_frameDurationNs(frameBytes, state.decodedSampleRate,
                                                         state.decodedChannels, state.decodedFormat);
@@ -348,7 +323,43 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     {
         frameDurationNs = inputFrameNs;
     }
-    int64_t frameDurationUs = frameDurationNs / 1000;
+
+    auto inputIt = find_if(mInputFrame.rbegin(), mInputFrame.rend(),
+        [&frame, deltaNs](const InputAudioFrame_t& input) { return input.framePTS <= frame.framePTS + deltaNs; });
+    const bool isNewTimeline = frame.isMetaAvailable && frame.frameMetadata && frame.frameMetadata->discontinuity;
+    bool isAnchor       = false;
+    bool isInterpolated = false;
+    if (inputIt != mInputFrame.rend())
+    {
+        isAnchor = llabs(frame.framePTS - inputIt->framePTS) <= deltaNs;
+        /* an earlier input ends where the next one starts (the search guarantees it); the newest one input frame
+         * later (no limit while only one input is known) */
+        const bool isInsideInput = (inputIt != mInputFrame.rbegin()) || (inputFrameNs == 0) ||
+                                   (frame.framePTS <= lastInputPTS + inputFrameNs + deltaNs);
+        isInterpolated = !isAnchor && !isNewTimeline && isInsideInput && (state.nextOutputPTS >= 0) &&
+                         (llabs(frame.framePTS - state.nextOutputPTS) <= deltaNs);
+    }
+
+    if (!isAnchor && !isInterpolated)
+    {
+        UT_LOG_ERROR("[Audio DecoderID: %d] Out Frame [PTS: %lld] is not within %lld us of an Input Frame PTS or of the previous output end [%lld]",
+                     mDecoderId.value, frame.framePTS, mTestConfiguration.decodeTime, state.nextOutputPTS);
+        state.ptsMismatchFrames++;
+        state.nextOutputPTS = -1;   /* timeline broken: the next output must anchor to an input PTS */
+        return;
+    }
+    state.nextOutputPTS = frame.framePTS + frameDurationNs;
+
+    /* Decode time: the end of stream tail is released on EOS, so its time starts from the final signalEOS() */
+    const bool isTailFrame = !mTestConfiguration.frameDetails.empty() &&
+                             (lastInputPTS == get<1>(mTestConfiguration.frameDetails.back())) && (frame.framePTS > lastInputPTS);
+    auto startTime = inputIt->sendTime;
+    if (isTailFrame && mFinalEosSignalTime > startTime && mFinalEosSignalTime <= frame.receiveTime)
+    {
+        startTime = mFinalEosSignalTime;
+    }
+    const int64_t decodeTimeUs    = chrono::duration_cast<chrono::microseconds>(frame.receiveTime - startTime).count();
+    const int64_t frameDurationUs = frameDurationNs / 1000;
     UT_LOG_INFO("[Audio DecoderID: %d] Decode Time in micro second [PTS: %lld, input PTS: %lld%s]: %lld (frame duration %lld)",
                 mDecoderId.value, frame.framePTS, inputIt->framePTS, isTailFrame ? ", end of stream tail" : "",
                 decodeTimeUs, frameDurationUs);

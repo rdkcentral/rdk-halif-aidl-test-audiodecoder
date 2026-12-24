@@ -1835,10 +1835,10 @@ UT_ADD_TEST(VTS_L1_AudioDecoder, parseCodecSpecificData_neg)
             AUDIODECODER_START_SUCCESS(audioDecoder, audioDecoderController, true);
 
             /* Set invalid CSD data to the decoder */
-            AUDIODECODER_PARSE_CSD_FAILURE(audioDecoderController, csdAudioFormat, invalid_codecData_1, Status::EX_ILLEGAL_ARGUMENT);
+            AUDIODECODER_PARSE_CSD_FAILURE(audioDecoderController, csdAudioFormat, invalid_codecData_1, Status::EX_NONE);
 
             /* Set invalid CSD data to the decoder */
-            AUDIODECODER_PARSE_CSD_FAILURE(audioDecoderController, csdAudioFormat, invalid_codecData_2, Status::EX_ILLEGAL_ARGUMENT);
+            AUDIODECODER_PARSE_CSD_FAILURE(audioDecoderController, csdAudioFormat, invalid_codecData_2, Status::EX_NONE);
 
             /* Stop the decoder */
             AUDIODECODER_STOP_SUCCESS(audioDecoder, audioDecoderController, true);

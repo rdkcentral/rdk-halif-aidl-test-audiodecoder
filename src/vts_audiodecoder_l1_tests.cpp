@@ -618,7 +618,8 @@ UT_ADD_TEST(VTS_L1_AudioDecoder, open_neg)
         if(capabilities.supportedCodecs.size() > 1)
             std::sort(capabilities.supportedCodecs.begin(), capabilities.supportedCodecs.end());
 
-        invalidCodec = static_cast<Codec>(static_cast<int32_t>(capabilities.supportedCodecs.front()) - 1);
+        /* Value just beyond the last defined Codec enum, so it is never a valid codec */
+        invalidCodec = static_cast<Codec>(static_cast<int32_t>(Codec::AVS) + 1);
 
         /* Send invalid audio codec value */
         AUDIODECODER_OPEN_FAILURE(audioDecoder, invalidCodec, capabilities.supportsSecure, controllerListener, audioDecoderController_nullptr, Status::EX_ILLEGAL_ARGUMENT);

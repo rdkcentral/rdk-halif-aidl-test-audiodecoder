@@ -298,6 +298,17 @@ void AudioDecoderTest::handleMidStreamEOS(int64_t framePTS)
     AUDIODECODER_START_SUCCESS(mDecoderHandle, mAudioDecoderController, true);
 }
 
+/* Trimmed frame (yaml trim_pts): if the decoder cut trimStartNs itself (output trim is 0), the remaining audio
+ * starts trimStartNs later, so output PTS = input PTS + trimStartNs is also valid. If the trim is passed through
+ * for the AudioSink, the frame is not cut and the PTS must be unchanged. */
+bool AudioDecoderTest::isDecoderTrimShift(const DecodedAudioFrame_t& frame, int64_t inputPTS) const
+{
+    bool isDecoderTrimmed = !frame.frameMetadata || frame.frameMetadata->trimStartNs == 0;
+    return (mTestConfiguration.trimStartNs > 0) && isDecoderTrimmed &&
+           (llabs(inputPTS - mTestConfiguration.trimPts) <= PTS_DELTA_NS) &&
+           (llabs(frame.framePTS - (inputPTS + mTestConfiguration.trimStartNs)) <= PTS_DELTA_NS);
+}
+
 /* Output PTS (audio_decoder.md, Presentation Time for Audio Frames): onFrameOutput() uses the input
  * nsPresentationTime. The decoder may interpolate the PTS of extra output (a split or resampled frame), and it
  * restarts from the input PTS after signalDiscontinuity(). So an output frame is valid when it is either:
@@ -332,7 +343,8 @@ void AudioDecoderTest::frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame,
     bool isInterpolated = false;
     if (inputIt != mInputFrame.rend())
     {
-        isAnchor = llabs(frame.framePTS - inputIt->framePTS) <= deltaNs;
+        /* within deltaNs of the input PTS, or the decoder-trimmed frame shifted by trimStartNs */
+        isAnchor = (llabs(frame.framePTS - inputIt->framePTS) <= deltaNs) || isDecoderTrimShift(frame, inputIt->framePTS);
         /* an earlier input ends where the next one starts (the search guarantees it); the newest one input frame
          * later (no limit while only one input is known) */
         const bool isInsideInput = (inputIt != mInputFrame.rbegin()) || (inputFrameNs == 0) ||
@@ -399,9 +411,12 @@ void AudioDecoderTest::checkPTSSpacing(const DecodedAudioFrame_t& frame, int64_t
     if (state.prevPTS != -1)
     {
         int64_t delta = frame.framePTS - state.expectedNextPTS;
-        UT_LOG_INFO("[Audio DecoderID: %d] PTS spacing [frame: %d, expectedPTS: %lld, actualPTS: %lld, delta: %lld]",
-                    mDecoderId.value, state.framesDecoded, (long long)state.expectedNextPTS, (long long)frame.framePTS, (long long)delta);
-        UT_ASSERT_TRUE(delta >= -PTS_DELTA_NS && delta <= PTS_DELTA_NS);
+        bool isTrimShift = isDecoderTrimShift(frame, state.expectedNextPTS);
+
+        UT_LOG_INFO("[Audio DecoderID: %d] PTS spacing [frame: %d, expectedPTS: %lld, actualPTS: %lld, delta: %lld%s]",
+                    mDecoderId.value, state.framesDecoded, (long long)state.expectedNextPTS, (long long)frame.framePTS, (long long)delta,
+                    isTrimShift ? ", shifted by decoder trim" : "");
+        UT_ASSERT_TRUE((delta >= -PTS_DELTA_NS && delta <= PTS_DELTA_NS) || isTrimShift);
     }
     state.prevPTS         = frame.framePTS;
     state.expectedNextPTS = frame.framePTS + frameDurationNs;

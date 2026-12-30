@@ -196,6 +196,7 @@ private:
     void handleMidStreamEOS(int64_t framePTS);
 
     bool checkPassThrough   (const DecodedAudioFrame_t& frame);
+    bool isDecoderTrimShift (const DecodedAudioFrame_t& frame, int64_t inputPTS) const;
     void frameDecodeLatencyCheck(const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkPTSSpacing    (const DecodedAudioFrame_t& frame, int64_t frameBytes, FrameValidationState& state);
     void checkFrameMetadata (const DecodedAudioFrame_t& frame, FrameValidationState& state);

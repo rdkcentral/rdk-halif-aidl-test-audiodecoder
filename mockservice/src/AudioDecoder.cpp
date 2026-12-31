@@ -233,11 +233,17 @@ namespace com
                 android::binder::Status AudioDecoder::open(  audiodecoder::Codec codec, bool secure, const android::sp<audiodecoder::IAudioDecoderControllerListener>& audioDecoderControllerListener, android::sp<audiodecoder::IAudioDecoderController>* _aidl_return  )
                 {
                     android::binder::Status status;
+                    const auto& knownCodecs = ::android::internal::enum_values<audiodecoder::Codec>;
 
-                    if(std::find(this->mSupportedCodecs.begin(), this->mSupportedCodecs.end(), codec) == this->mSupportedCodecs.end())
+                    if(std::find(knownCodecs.begin(), knownCodecs.end(), codec) == knownCodecs.end())
                     {
                         *_aidl_return = nullptr;
                         return android::binder::Status::fromExceptionCode(android::binder::Status::EX_ILLEGAL_ARGUMENT);
+                    }
+                    if(std::find(this->mSupportedCodecs.begin(), this->mSupportedCodecs.end(), codec) == this->mSupportedCodecs.end())
+                    {
+                        *_aidl_return = nullptr;
+                        return android::binder::Status::ok();
                     }
                     if(audioDecoderControllerListener == nullptr)
                     {

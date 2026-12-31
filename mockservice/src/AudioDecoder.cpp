@@ -240,11 +240,6 @@ namespace com
                         *_aidl_return = nullptr;
                         return android::binder::Status::fromExceptionCode(android::binder::Status::EX_ILLEGAL_ARGUMENT);
                     }
-                    if(std::find(this->mSupportedCodecs.begin(), this->mSupportedCodecs.end(), codec) == this->mSupportedCodecs.end())
-                    {
-                        *_aidl_return = nullptr;
-                        return android::binder::Status::ok();
-                    }
                     if(audioDecoderControllerListener == nullptr)
                     {
                         *_aidl_return = nullptr;
@@ -255,6 +250,12 @@ namespace com
                     {
                         *_aidl_return = nullptr;
                         return android::binder::Status::fromExceptionCode(android::binder::Status::EX_ILLEGAL_STATE);
+                    }
+
+                    if(std::find(this->mSupportedCodecs.begin(), this->mSupportedCodecs.end(), codec) == this->mSupportedCodecs.end())
+                    {
+                        *_aidl_return = nullptr;
+                        return android::binder::Status::ok();
                     }
 
                     /* To simulate State Transitions */

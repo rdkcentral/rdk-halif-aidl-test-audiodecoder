@@ -955,7 +955,7 @@ namespace com
                     if(!isValidCodecSpecificData(csdAudioFormat, codecData))
                     {
                         *_aidl_return = false;
-                        return android::binder::Status::fromExceptionCode(android::binder::Status::EX_ILLEGAL_ARGUMENT);
+                        return android::binder::Status::fromExceptionCode(android::binder::Status::EX_NONE);
                     }
                     *_aidl_return = true;
                     return android::binder::Status::ok();

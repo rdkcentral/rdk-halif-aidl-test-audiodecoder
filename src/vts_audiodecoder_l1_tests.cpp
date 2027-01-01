@@ -586,20 +586,20 @@ UT_ADD_TEST(VTS_L1_AudioDecoder, open_pos)
 * |----------------|-----------|---------|---------------|-----|
 * |01|Loop throug supported audio decoders|getAudioDecoderIds|None|Should be successful|
 * |02|Get audio decoder and capabilites|audioDecoder, capabilities|status should bo ok|Should be successful|
-* |03|Send invalid codec to open|invalidCodec|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
-* |04|Try to open as secure decoding if decoder doesn't supprot secure|supportSecure=True|status.isOk() = true and audioDecoderController = nullptr|Should be successful|
-* |05|send invalid listener|listener=nullptr|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
-* |06|Open the decoder with valid parameters|valid parameters to open|status.isOk() = true and audioDecoderController = valid pointer|Should be successful|
-* |07|Open the decoder again with valid parameters|valid parameters to open|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
-* |08|Close the decoder|None|status.isOk() = true|Should be successful|
+* |03|Send all codecs absent from supportedCodecs to open|unsupported codecs|status.isOk() = true and audioDecoderController = nullptr|Should be successful|
+* |04|Send an out-of-range codec to open|invalidCodec|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
+* |05|Try to open as secure decoding if decoder doesn't supprot secure|supportSecure=True|status.isOk() = true and audioDecoderController = nullptr|Should be successful|
+* |06|send invalid listener|listener=nullptr|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
+* |07|Open the decoder with valid parameters|valid parameters to open|status.isOk() = true and audioDecoderController = valid pointer|Should be successful|
+* |08|Open the decoder again with valid parameters|valid parameters to open|status.isOk() = false and audioDecoderController = nullptr|Should be successful|
+* |09|Close the decoder|None|status.isOk() = true|Should be successful|
 */
 UT_ADD_TEST(VTS_L1_AudioDecoder, open_neg)
 {
     std::vector<IAudioDecoder::Id> decoderIds;
     sp<IAudioDecoder> audioDecoder;
-    Codec invalidCodec;
+    const auto& knownCodecs = ::android::internal::enum_values<Codec>;
     Capabilities capabilities;
-    ::android::binder::Status status;
     sp<IAudioDecoderController> audioDecoderController = nullptr;
     sp<IAudioDecoderController> audioDecoderController_nullptr = nullptr;
     sp<IAudioDecoderControllerListener> controllerListener = new AudioDecoderControllerListener();
@@ -615,12 +615,28 @@ UT_ADD_TEST(VTS_L1_AudioDecoder, open_neg)
         /* Get Capabilities of Audio Decoder */
         AUDIODECODER_GETCAPABILITIES(audioDecoder, &capabilities);
 
-        if(capabilities.supportedCodecs.size() > 1)
-            std::sort(capabilities.supportedCodecs.begin(), capabilities.supportedCodecs.end());
+        bool unsupportedCodecFound = false;
 
-        invalidCodec = static_cast<Codec>(static_cast<int32_t>(capabilities.supportedCodecs.front()) - 1);
+        for (const auto& codec : knownCodecs)
+        {
+            if (std::find(capabilities.supportedCodecs.begin(), capabilities.supportedCodecs.end(), codec)
+                == capabilities.supportedCodecs.end())
+            {
+                sp<IAudioDecoderController> unsupportedAudDecController;
+                unsupportedCodecFound = true;
+                /* Send a valid codec enum that this decoder does not advertise */
+                AUDIODECODER_OPEN_FAILURE(audioDecoder, codec, capabilities.supportsSecure, controllerListener, unsupportedAudDecController, Status::EX_NONE);
+            }
+        }
 
-        /* Send invalid audio codec value */
+        if (!unsupportedCodecFound)
+        {
+            UT_LOG_INFO("All known codec enum values are listed in capabilities.supportedCodecs; skipping unsupported-code open check");
+        }
+
+        const auto maxCodec = std::max_element(knownCodecs.begin(), knownCodecs.end());
+        const Codec invalidCodec = static_cast<Codec>(static_cast<int32_t>(*maxCodec) + 1);
+        /* Send a codec value outside the defined enum range */
         AUDIODECODER_OPEN_FAILURE(audioDecoder, invalidCodec, capabilities.supportsSecure, controllerListener, audioDecoderController_nullptr, Status::EX_ILLEGAL_ARGUMENT);
 
         /* If decoder doesn't support secure, request for secure decoder */

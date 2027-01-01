@@ -622,9 +622,10 @@ UT_ADD_TEST(VTS_L1_AudioDecoder, open_neg)
             if (std::find(capabilities.supportedCodecs.begin(), capabilities.supportedCodecs.end(), codec)
                 == capabilities.supportedCodecs.end())
             {
+                sp<IAudioDecoderController> unsupportedAudDecController;
                 unsupportedCodecFound = true;
                 /* Send a valid codec enum that this decoder does not advertise */
-                AUDIODECODER_OPEN_FAILURE(audioDecoder, codec, capabilities.supportsSecure, controllerListener, audioDecoderController_nullptr, Status::EX_NONE);
+                AUDIODECODER_OPEN_FAILURE(audioDecoder, codec, capabilities.supportsSecure, controllerListener, unsupportedAudDecController, Status::EX_NONE);
             }
         }
 

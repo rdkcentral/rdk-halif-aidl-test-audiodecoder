@@ -551,6 +551,9 @@ void AudioDecoderTest::validatePostLoopOutput(const FrameValidationState& state)
     int32_t metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped;
 
     getDecoderMetrics(metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
+    mFinalFramesDecoded = metricsFrameDecoded;
+    mFinalDecodeErrors = metricsDecodeErrors;
+    mFinalFramesDropped = metricsFramesDropped;
 
     UT_LOG_DEBUG("[Audio DecoderID: %d] Final Decoder Metrics: Codec: %d, METRIC_FRAMES_DECODED=%d, METRIC_DECODE_ERRORS=%d, METRIC_FRAMES_DROPPED=%d",
         mDecoderId.value, mTestConfiguration.codec, metricsFrameDecoded, metricsDecodeErrors, metricsFramesDropped);
